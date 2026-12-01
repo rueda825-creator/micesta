@@ -17,7 +17,7 @@
 <body class="text-slate-800 min-h-screen pb-24">
 
   <!-- Datos incrustados directamente en el HTML para portabilidad total -->
-  <script id="micesta-embedded-data" type="application/json">{"tickets":[],"budget":0}</script>
+  <script id="micesta-embedded-data" type="application/json">{"tickets":[],"budget":0,"deletedIds":{}}</script>
 
   <!-- Banner de estado OCR -->
   <div id="localOcrStatusBanner" class="fixed top-3 left-1/2 -translate-x-1/2 z-[70] bg-slate-900 text-white text-xs font-bold px-4 py-2.5 rounded-full shadow-2xl border border-white/15 hidden flex items-center gap-2">
@@ -216,10 +216,10 @@
 
       <button type="button" onclick="openPasteModal()" class="w-full p-4 rounded-2xl bg-teal-50 hover:bg-teal-100 border border-teal-200 text-left flex items-center justify-between">
         <div>
-          <div class="font-bold text-sm text-teal-950">Pegar o escribir texto del ticket</div>
-          <div class="text-xs text-teal-700">Agrupa peso, unidades y precios al instante</div>
+          <div class="font-bold text-sm text-teal-950">Dictar por voz o escribir ticket</div>
+          <div class="text-xs text-teal-700">Di "coma" para pasar al siguiente artículo</div>
         </div>
-        <span class="text-xs font-extrabold bg-teal-600 text-white px-3 py-1.5 rounded-xl">Texto</span>
+        <span class="text-xs font-extrabold bg-teal-600 text-white px-3 py-1.5 rounded-xl">Voz / Texto</span>
       </button>
 
       <button type="button" onclick="openBlankReviewModal()" class="w-full p-4 rounded-2xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-left flex items-center justify-between">
@@ -232,19 +232,36 @@
     </div>
   </div>
 
-  <!-- Modal 2: Pegar texto de ticket -->
+  <!-- Modal 2: Dictar por voz o escribir texto de ticket -->
   <div id="pasteReceiptModal" class="fixed inset-0 bg-slate-900/55 hidden items-end sm:items-center justify-center z-50 p-4">
     <div class="bg-white w-full max-w-md rounded-3xl p-5 shadow-2xl space-y-3">
       <div class="flex items-center justify-between">
-        <h3 class="font-extrabold text-base text-slate-800">Texto del ticket</h3>
+        <h3 class="font-extrabold text-base text-slate-800">Dictar o escribir ticket</h3>
         <button type="button" onclick="closePasteModal()" class="px-2.5 py-1 rounded-lg bg-slate-100 text-xs font-bold text-slate-600">Cerrar</button>
       </div>
-      <p class="text-xs text-slate-500">Pega o escribe el ticket (admite líneas con peso/unidades, descuentos o totales):</p>
-      <textarea id="rawReceiptTextInput" rows="8" placeholder="MERCADONA&#10;PLATANO CANARIAS&#10;0,620 kg x 2,10 €/kg&#10;1,30&#10;2 LECHE ENTERA 1,84&#10;TOTAL 3,14"
+
+      <div class="bg-teal-50 border border-teal-200 rounded-2xl p-3 space-y-2">
+        <div class="flex items-center justify-between gap-2">
+          <button id="voiceDictationBtn" type="button" onclick="toggleVoiceDictation()"
+            class="flex-1 bg-teal-600 hover:bg-teal-700 active:scale-95 text-white font-extrabold text-xs py-2.5 px-3 rounded-xl shadow-sm transition flex items-center justify-center gap-1.5">
+            <span id="voiceDictationIcon">🎤</span>
+            <span id="voiceDictationLabel">Dictar por voz</span>
+          </button>
+          <button type="button" onclick="clearReceiptTextInput()" class="px-3 py-2.5 rounded-xl bg-white hover:bg-slate-100 border border-teal-200 text-slate-700 font-bold text-xs">
+            Limpiar
+          </button>
+        </div>
+        <p id="voiceDictationStatus" class="text-[11px] text-teal-900 leading-snug">
+          Di por ejemplo: <strong>"plátano 1,80 coma galletas 4,80 coma leche 1,84"</strong>. Decir <strong>"coma"</strong> pasa a la siguiente línea. Si el botón no tiene permiso, toca el cuadro de texto y usa el <strong>micrófono de tu teclado</strong>.
+        </p>
+      </div>
+
+      <textarea id="rawReceiptTextInput" rows="7" placeholder="plátano 1,80&#10;galletas 4,80&#10;leche 1,84"
         class="w-full bg-slate-50 border border-slate-200 rounded-2xl p-3 text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500"></textarea>
+
       <div class="flex items-center justify-between pt-1">
         <button type="button" onclick="fillSampleText()" class="text-xs font-bold text-slate-500 underline">Poner ejemplo</button>
-        <button type="button" onclick="convertTextToReview()" class="bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs px-4 py-2.5 rounded-xl">
+        <button type="button" onclick="convertTextToReview()" class="bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs px-4 py-2.5 rounded-xl shadow">
           Analizar y revisar
         </button>
       </div>
@@ -356,6 +373,7 @@
 
   <script>
     const STORAGE_KEY = "micesta_browser_tickets_v1";
+    const DELETED_IDS_KEY = "micesta_deleted_ticket_ids_v1";
     const BUDGET_KEY = "micesta_budget_amount_v1";
     const SYNC_URL_KEY = "micesta_sync_endpoint_v1";
 
@@ -364,6 +382,14 @@
     let cachedTesseractWorker = null;
     let savedFileHandle = null;
     let pendingDeleteTicketId = null;
+    let isSyncInProgress = false;
+    let autoSyncIntervalId = null;
+
+    // Estado de dictado por voz
+    let speechRecognition = null;
+    let isVoiceListening = false;
+    let voiceBaseText = "";
+    let voiceSessionFinal = "";
 
     let currentReviewTicket = {
       id: null,
@@ -373,213 +399,39 @@
       totalTicketDetectado: null
     };
 
-    // --- Gestión del Presupuesto ---
-    function loadBudget() {
-      const raw = localStorage.getItem(BUDGET_KEY);
-      const num = parseFloat(raw);
-      return Number.isFinite(num) && num > 0 ? Math.round(num * 100) / 100 : 0;
-    }
-
-    function openBudgetModal() {
-      const current = loadBudget();
-      document.getElementById("budgetAmountInput").value = current > 0 ? current : "";
-      toggleModal("budgetModal", true);
-    }
-
-    function closeBudgetModal() {
-      toggleModal("budgetModal", false);
-    }
-
-    async function saveBudgetAmount() {
-      const val = parseFloat(String(document.getElementById("budgetAmountInput").value || "").replace(",", "."));
-      if (!Number.isFinite(val) || val <= 0) {
-        alert("Introduce un importe válido mayor que 0 (por ejemplo, 800).");
-        return;
-      }
-      const cleanBudget = Math.round(val * 100) / 100;
-      localStorage.setItem(BUDGET_KEY, String(cleanBudget));
-      closeBudgetModal();
-      renderTicketsView();
-      showBackupMessage(`Presupuesto fijado: ${formatEuro(cleanBudget)}`);
-      await pushTicketsToRemote(loadTickets());
-    }
-
-    async function clearBudgetAmount() {
-      localStorage.removeItem(BUDGET_KEY);
-      closeBudgetModal();
-      renderTicketsView();
-      showBackupMessage("Presupuesto eliminado");
-      await pushTicketsToRemote(loadTickets());
-    }
-
-    function updateBudgetSummaryUI(spentAmount) {
-      const budget = loadBudget();
-      const budgetDisplay = document.getElementById("budgetDisplayAmount");
-      const remainingEl = document.getElementById("remainingBudgetAmount");
-      const remainingLabel = document.getElementById("remainingLabel");
-      const progressWrap = document.getElementById("budgetProgressWrapper");
-      const progressBar = document.getElementById("budgetProgressBar");
-      const percentText = document.getElementById("budgetPercentText");
-      const statusBadge = document.getElementById("budgetStatusBadge");
-
-      if (budget <= 0) {
-        budgetDisplay.textContent = "Sin definir";
-        remainingLabel.textContent = "Te queda disponible";
-        remainingEl.textContent = "—";
-        remainingEl.className = "text-xl font-extrabold mt-0.5 text-emerald-200";
-        progressWrap.classList.add("hidden");
-        return;
-      }
-
-      budgetDisplay.textContent = formatEuro(budget);
-      progressWrap.classList.remove("hidden");
-
-      const remaining = Math.round((budget - spentAmount) * 100) / 100;
-      const pct = Math.round((spentAmount / budget) * 100);
-      const clampedPct = Math.max(0, Math.min(100, pct));
-
-      progressBar.style.width = `${clampedPct}%`;
-      percentText.textContent = `${pct}% usado`;
-
-      if (remaining < 0) {
-        remainingLabel.textContent = "Excedido en";
-        remainingEl.textContent = `-${formatEuro(Math.abs(remaining))}`;
-        remainingEl.className = "text-xl font-extrabold mt-0.5 text-rose-200";
-        progressBar.className = "h-full bg-rose-400 rounded-full transition-all duration-300";
-        statusBadge.textContent = "Presupuesto superado";
-      } else if (pct >= 85) {
-        remainingLabel.textContent = "Te queda disponible";
-        remainingEl.textContent = formatEuro(remaining);
-        remainingEl.className = "text-xl font-extrabold mt-0.5 text-amber-200";
-        progressBar.className = "h-full bg-amber-300 rounded-full transition-all duration-300";
-        statusBadge.textContent = "Cerca del límite";
-      } else {
-        remainingLabel.textContent = "Te queda disponible";
-        remainingEl.textContent = formatEuro(remaining);
-        remainingEl.className = "text-xl font-extrabold mt-0.5 text-emerald-200";
-        progressBar.className = "h-full bg-emerald-300 rounded-full transition-all duration-300";
-        statusBadge.textContent = "Dentro de presupuesto";
+    // --- Registro de IDs borrados para propagar eliminaciones entre dispositivos ---
+    function loadDeletedIds() {
+      try {
+        const parsed = JSON.parse(localStorage.getItem(DELETED_IDS_KEY) || "{}");
+        return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+      } catch {
+        return {};
       }
     }
 
-    // --- Sincronización automática entre 2 teléfonos vía Google Apps Script ---
-    function getSyncEndpoint() {
-      return (localStorage.getItem(SYNC_URL_KEY) || "").trim();
+    function saveDeletedIds(mapObj) {
+      localStorage.setItem(DELETED_IDS_KEY, JSON.stringify(mapObj || {}));
     }
 
-    function updateSyncStatusUI(customText) {
-      const sub = document.getElementById("syncStatusSubtext");
-      if (!sub) return;
-      if (customText) {
-        sub.textContent = customText;
-        return;
+    function markTicketAsDeleted(ticketId, timestamp = Date.now()) {
+      if (!ticketId) return loadDeletedIds();
+      const mapObj = loadDeletedIds();
+      mapObj[ticketId] = Math.max(Number(mapObj[ticketId]) || 0, Number(timestamp) || Date.now());
+      saveDeletedIds(mapObj);
+      return mapObj;
+    }
+
+    function mergeDeletedIds(localDeleted, remoteDeleted) {
+      const merged = {};
+      for (const [id, ts] of Object.entries(remoteDeleted || {})) {
+        if (id) merged[id] = Number(ts) || Date.now();
       }
-      const url = getSyncEndpoint();
-      sub.textContent = url
-        ? "Sincronización activa · 2 teléfonos conectados"
-        : "Modo local · Sincronización no configurada";
-    }
-
-    function openSyncConfigModal() {
-      document.getElementById("syncEndpointInput").value = getSyncEndpoint();
-      toggleModal("syncConfigModal", true);
-    }
-
-    function closeSyncConfigModal() {
-      toggleModal("syncConfigModal", false);
-    }
-
-    async function saveSyncEndpoint() {
-      const rawUrl = (document.getElementById("syncEndpointInput").value || "").trim();
-      if (!rawUrl) {
-        alert("Pega primero la URL de tu aplicación web de Google Apps Script.");
-        return;
-      }
-      localStorage.setItem(SYNC_URL_KEY, rawUrl);
-      closeSyncConfigModal();
-      updateSyncStatusUI();
-      await syncNow(true);
-    }
-
-    function clearSyncEndpoint() {
-      localStorage.removeItem(SYNC_URL_KEY);
-      closeSyncConfigModal();
-      updateSyncStatusUI();
-      showBackupMessage("Sincronización desactivada");
-    }
-
-    function mergeTicketLists(localList, remoteList) {
-      const map = new Map();
-      for (const t of (remoteList || [])) {
-        if (t && t.id) map.set(t.id, t);
-      }
-      for (const t of (localList || [])) {
-        if (t && t.id) {
-          const prev = map.get(t.id);
-          if (!prev) {
-            map.set(t.id, t);
-          } else {
-            const prevTime = prev.updatedAt || 0;
-            const currTime = t.updatedAt || 0;
-            map.set(t.id, currTime >= prevTime ? t : prev);
-          }
+      for (const [id, ts] of Object.entries(localDeleted || {})) {
+        if (id) {
+          merged[id] = Math.max(merged[id] || 0, Number(ts) || Date.now());
         }
       }
-      return [...map.values()].sort((a, b) => String(b.fecha || "").localeCompare(String(a.fecha || "")));
-    }
-
-    async function syncNow(showMessage = false) {
-      const url = getSyncEndpoint();
-      if (!url) {
-        if (showMessage) openSyncConfigModal();
-        return;
-      }
-
-      updateSyncStatusUI("Sincronizando con la nube...");
-      try {
-        const resGet = await fetch(url, { method: "GET", cache: "no-store" });
-        const dataGet = await resGet.json();
-        const remoteTickets = Array.isArray(dataGet?.tickets) ? dataGet.tickets : [];
-        const localTickets = loadTickets();
-
-        if (typeof dataGet?.budget === "number" && dataGet.budget > 0 && loadBudget() <= 0) {
-          localStorage.setItem(BUDGET_KEY, String(dataGet.budget));
-        }
-
-        const merged = mergeTicketLists(localTickets, remoteTickets);
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
-
-        await pushTicketsToRemote(merged);
-
-        refreshMonthSelector();
-        renderTicketsView();
-        renderProductsView();
-        updateSyncStatusUI();
-        if (showMessage) showBackupMessage(`Sincronizado (${merged.length} tickets)`);
-      } catch (err) {
-        console.warn("Error al sincronizar:", err);
-        updateSyncStatusUI("Sin conexión o error de enlace");
-        if (showMessage) showBackupMessage("No se pudo sincronizar");
-      }
-    }
-
-    async function pushTicketsToRemote(ticketsList) {
-      const url = getSyncEndpoint();
-      if (!url) return;
-      try {
-        await fetch(url, {
-          method: "POST",
-          headers: { "Content-Type": "text/plain;charset=utf-8" },
-          body: JSON.stringify({
-            tickets: ticketsList || loadTickets(),
-            budget: loadBudget()
-          })
-        });
-        updateSyncStatusUI();
-      } catch (err) {
-        console.warn("No se pudieron subir los cambios:", err);
-        updateSyncStatusUI("Guardado local · Pendiente de red");
-      }
+      return merged;
     }
 
     // --- Sincronización inicial entre datos incrustados en el HTML y localStorage ---
@@ -587,19 +439,46 @@
       try {
         const embeddedScript = document.getElementById("micesta-embedded-data");
         if (!embeddedScript) return;
-        const parsed = JSON.parse(embeddedScript.textContent.trim() || "{}");
-        const embeddedTickets = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.tickets) ? parsed.tickets : []);
-        const embeddedBudget = !Array.isArray(parsed) && typeof parsed?.budget === "number" ? parsed.budget : 0;
+        const rawText = embeddedScript.textContent.trim();
+        if (!rawText) return;
+
+        const parsed = JSON.parse(rawText);
+        let embeddedTickets = [];
+        let embeddedBudget = 0;
+        let embeddedDeleted = {};
+
+        if (Array.isArray(parsed)) {
+          embeddedTickets = parsed;
+        } else if (parsed && typeof parsed === "object") {
+          if (Array.isArray(parsed.tickets)) embeddedTickets = parsed.tickets;
+          if (typeof parsed.budget === "number" && parsed.budget > 0) embeddedBudget = parsed.budget;
+          if (parsed.deletedIds && typeof parsed.deletedIds === "object") embeddedDeleted = parsed.deletedIds;
+        }
+
+        if (Object.keys(embeddedDeleted).length > 0) {
+          const combinedDeleted = mergeDeletedIds(loadDeletedIds(), embeddedDeleted);
+          saveDeletedIds(combinedDeleted);
+        }
+
+        const deletedMap = loadDeletedIds();
+        const localData = loadTickets().filter((t) => !deletedMap[t.id]);
 
         if (embeddedBudget > 0 && loadBudget() <= 0) {
           localStorage.setItem(BUDGET_KEY, String(embeddedBudget));
         }
 
-        const localData = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
         if (embeddedTickets.length > 0) {
-          const merged = mergeTicketLists(localData, embeddedTickets);
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+          const existingIds = new Set(localData.map((t) => t.id));
+          for (const item of embeddedTickets) {
+            if (item && item.id && !existingIds.has(item.id) && !deletedMap[item.id]) {
+              localData.push(item);
+              existingIds.add(item.id);
+            }
+          }
         }
+
+        localData.sort((a, b) => String(b.fecha || "").localeCompare(String(a.fecha || "")));
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(localData));
       } catch (e) {
         console.warn("Error leyendo datos incrustados en HTML:", e);
       }
@@ -608,10 +487,11 @@
     async function saveSelfContainedHTML() {
       const tickets = loadTickets();
       const budget = loadBudget();
+      const deletedIds = loadDeletedIds();
       const embeddedScript = document.getElementById("micesta-embedded-data");
       if (!embeddedScript) return;
 
-      const safeJson = JSON.stringify({ tickets, budget }).replace(/<\/script/gi, "<\\/script");
+      const safeJson = JSON.stringify({ tickets, budget, deletedIds }).replace(/<\/script/gi, "<\\/script");
       embeddedScript.textContent = safeJson;
 
       const cloneDoc = document.documentElement.cloneNode(true);
@@ -625,7 +505,7 @@
       const backupFb = cloneDoc.querySelector("#backupFeedback");
       if (backupFb) backupFb.textContent = "";
 
-      ["actionMenuModal", "pasteReceiptModal", "cropTicketModal", "entryModal", "confirmDeleteModal", "syncConfigModal", "budgetModal", "localOcrStatusBanner"].forEach(id => {
+      ["actionMenuModal", "pasteReceiptModal", "cropTicketModal", "entryModal", "confirmDeleteModal", "budgetModal", "syncConfigModal", "localOcrStatusBanner"].forEach(id => {
         const el = cloneDoc.querySelector("#" + id);
         if (el) {
           el.classList.add("hidden");
@@ -752,7 +632,7 @@
           rowSum += val;
           rowSumSq += val * val;
           integral[curStride + x] = integral[prevStride + x] + rowSum;
-          integralSq[curStride + x] = integral[prevStride + x] + rowSumSq;
+          integralSq[curStride + x] = integralSq[prevStride + x] + rowSumSq;
         }
       }
 
@@ -796,7 +676,7 @@
       ctx.putImageData(imgData, 0, 0);
     }
 
-    // --- Exportar e Importar JSON / CSV ---
+    // --- Exportar JSON / CSV ---
     function showBackupMessage(msg) {
       const el = document.getElementById("backupFeedback");
       if (!el) return;
@@ -819,15 +699,16 @@
 
     function exportTicketsJSON() {
       const tickets = loadTickets();
-      if (!tickets.length) {
-        showBackupMessage("No hay tickets para exportar");
+      if (!tickets.length && loadBudget() <= 0) {
+        showBackupMessage("No hay datos para exportar");
         return;
       }
       const payload = {
         app: "MiCesta",
-        version: 1,
+        version: 2,
         exportedAt: new Date().toISOString(),
         budget: loadBudget(),
+        deletedIds: loadDeletedIds(),
         tickets
       };
       const stamp = new Date().toISOString().slice(0, 10);
@@ -948,9 +829,277 @@
       });
     }
 
+    // --- Gestión del Presupuesto ---
+    function loadBudget() {
+      const raw = localStorage.getItem(BUDGET_KEY);
+      const num = parseFloat(raw);
+      return Number.isFinite(num) && num > 0 ? Math.round(num * 100) / 100 : 0;
+    }
+
+    function openBudgetModal() {
+      const current = loadBudget();
+      document.getElementById("budgetAmountInput").value = current > 0 ? current : "";
+      toggleModal("budgetModal", true);
+    }
+
+    function closeBudgetModal() {
+      toggleModal("budgetModal", false);
+    }
+
+    async function saveBudgetAmount() {
+      const val = parseFloat(String(document.getElementById("budgetAmountInput").value || "").replace(",", "."));
+      if (!Number.isFinite(val) || val <= 0) {
+        alert("Introduce un importe válido mayor que 0 (por ejemplo, 800).");
+        return;
+      }
+      const cleanBudget = Math.round(val * 100) / 100;
+      localStorage.setItem(BUDGET_KEY, String(cleanBudget));
+      closeBudgetModal();
+      renderTicketsView();
+      showBackupMessage(`Presupuesto fijado: ${formatEuro(cleanBudget)}`);
+      await pushStateToRemote(loadTickets(), cleanBudget, loadDeletedIds());
+    }
+
+    async function clearBudgetAmount() {
+      localStorage.removeItem(BUDGET_KEY);
+      closeBudgetModal();
+      renderTicketsView();
+      showBackupMessage("Presupuesto eliminado");
+      await pushStateToRemote(loadTickets(), 0, loadDeletedIds());
+    }
+
+    function updateBudgetSummaryUI(spentAmount) {
+      const budget = loadBudget();
+      const budgetDisplay = document.getElementById("budgetDisplayAmount");
+      const remainingEl = document.getElementById("remainingBudgetAmount");
+      const remainingLabel = document.getElementById("remainingLabel");
+      const progressWrap = document.getElementById("budgetProgressWrapper");
+      const progressBar = document.getElementById("budgetProgressBar");
+      const percentText = document.getElementById("budgetPercentText");
+      const statusBadge = document.getElementById("budgetStatusBadge");
+
+      if (budget <= 0) {
+        budgetDisplay.textContent = "Sin definir";
+        remainingLabel.textContent = "Te queda disponible";
+        remainingEl.textContent = "—";
+        remainingEl.className = "text-xl font-extrabold mt-0.5 text-emerald-200";
+        progressWrap.classList.add("hidden");
+        return;
+      }
+
+      budgetDisplay.textContent = formatEuro(budget);
+      progressWrap.classList.remove("hidden");
+
+      const remaining = Math.round((budget - spentAmount) * 100) / 100;
+      const pct = Math.round((spentAmount / budget) * 100);
+      const clampedPct = Math.max(0, Math.min(100, pct));
+
+      progressBar.style.width = `${clampedPct}%`;
+      percentText.textContent = `${pct}% usado`;
+
+      if (remaining < 0) {
+        remainingLabel.textContent = "Excedido en";
+        remainingEl.textContent = `-${formatEuro(Math.abs(remaining))}`;
+        remainingEl.className = "text-xl font-extrabold mt-0.5 text-rose-200";
+        progressBar.className = "h-full bg-rose-400 rounded-full transition-all duration-300";
+        statusBadge.textContent = "Presupuesto superado";
+      } else if (pct >= 85) {
+        remainingLabel.textContent = "Te queda disponible";
+        remainingEl.textContent = formatEuro(remaining);
+        remainingEl.className = "text-xl font-extrabold mt-0.5 text-amber-200";
+        progressBar.className = "h-full bg-amber-300 rounded-full transition-all duration-300";
+        statusBadge.textContent = "Cerca del límite";
+      } else {
+        remainingLabel.textContent = "Te queda disponible";
+        remainingEl.textContent = formatEuro(remaining);
+        remainingEl.className = "text-xl font-extrabold mt-0.5 text-emerald-200";
+        progressBar.className = "h-full bg-emerald-300 rounded-full transition-all duration-300";
+        statusBadge.textContent = "Dentro de presupuesto";
+      }
+    }
+
+    // --- Sincronización automática entre 2 teléfonos vía Google Apps Script ---
+    function getSyncEndpoint() {
+      return (localStorage.getItem(SYNC_URL_KEY) || "").trim();
+    }
+
+    function updateSyncStatusUI(customText) {
+      const sub = document.getElementById("syncStatusSubtext");
+      if (!sub) return;
+      if (customText) {
+        sub.textContent = customText;
+        return;
+      }
+      const url = getSyncEndpoint();
+      sub.textContent = url
+        ? "Sincronización activa · 2 teléfonos conectados"
+        : "Modo local · Sincronización no configurada";
+    }
+
+    function openSyncConfigModal() {
+      document.getElementById("syncEndpointInput").value = getSyncEndpoint();
+      toggleModal("syncConfigModal", true);
+    }
+
+    function closeSyncConfigModal() {
+      toggleModal("syncConfigModal", false);
+    }
+
+    async function saveSyncEndpoint() {
+      const rawUrl = (document.getElementById("syncEndpointInput").value || "").trim();
+      if (!rawUrl) {
+        alert("Pega primero la URL de tu aplicación web de Google Apps Script.");
+        return;
+      }
+      localStorage.setItem(SYNC_URL_KEY, rawUrl);
+      closeSyncConfigModal();
+      updateSyncStatusUI();
+      await syncNow(true);
+    }
+
+    function clearSyncEndpoint() {
+      localStorage.removeItem(SYNC_URL_KEY);
+      closeSyncConfigModal();
+      updateSyncStatusUI();
+      showBackupMessage("Sincronización desactivada");
+    }
+
+    function mergeTicketLists(localList, remoteList, deletedMap) {
+      const del = deletedMap || {};
+      const map = new Map();
+
+      for (const t of (remoteList || [])) {
+        if (!t || !t.id) continue;
+        const delTs = Number(del[t.id]) || 0;
+        const itemTs = Number(t.updatedAt) || 0;
+        if (delTs > 0 && delTs >= itemTs) continue;
+        map.set(t.id, t);
+      }
+
+      for (const t of (localList || [])) {
+        if (!t || !t.id) continue;
+        const delTs = Number(del[t.id]) || 0;
+        const itemTs = Number(t.updatedAt) || 0;
+        if (delTs > 0 && delTs >= itemTs) {
+          map.delete(t.id);
+          continue;
+        }
+        const prev = map.get(t.id);
+        if (!prev) {
+          map.set(t.id, t);
+        } else {
+          const prevTime = Number(prev.updatedAt) || 0;
+          map.set(t.id, itemTs >= prevTime ? t : prev);
+        }
+      }
+
+      return [...map.values()].sort((a, b) => String(b.fecha || "").localeCompare(String(a.fecha || "")));
+    }
+
+    async function pushStateToRemote(ticketsList, budgetValue, deletedMap) {
+      const url = getSyncEndpoint();
+      if (!url) return false;
+      try {
+        await fetch(url, {
+          method: "POST",
+          mode: "no-cors",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({
+            tickets: Array.isArray(ticketsList) ? ticketsList : loadTickets(),
+            budget: typeof budgetValue === "number" ? budgetValue : loadBudget(),
+            deletedIds: deletedMap && typeof deletedMap === "object" ? deletedMap : loadDeletedIds(),
+            updatedAt: Date.now()
+          })
+        });
+        return true;
+      } catch (err) {
+        console.warn("Error enviando cambios a la nube:", err);
+        return false;
+      }
+    }
+
+    async function syncNow(showMessage = false) {
+      const url = getSyncEndpoint();
+      if (!url) {
+        if (showMessage) openSyncConfigModal();
+        return;
+      }
+      if (isSyncInProgress) return;
+      isSyncInProgress = true;
+
+      if (showMessage) updateSyncStatusUI("Sincronizando con la nube...");
+      try {
+        const resGet = await fetch(url, { method: "GET", cache: "no-store" });
+        const dataGet = await resGet.json();
+        const remoteTickets = Array.isArray(dataGet?.tickets) ? dataGet.tickets : [];
+        const remoteDeleted = (dataGet?.deletedIds && typeof dataGet.deletedIds === "object") ? dataGet.deletedIds : {};
+
+        const localDeleted = loadDeletedIds();
+        const combinedDeleted = mergeDeletedIds(localDeleted, remoteDeleted);
+        saveDeletedIds(combinedDeleted);
+
+        const localTickets = loadTickets();
+        const currentBudget = loadBudget();
+        let finalBudget = currentBudget;
+
+        if (typeof dataGet?.budget === "number" && dataGet.budget > 0 && currentBudget <= 0) {
+          finalBudget = dataGet.budget;
+          localStorage.setItem(BUDGET_KEY, String(finalBudget));
+        }
+
+        const merged = mergeTicketLists(localTickets, remoteTickets, combinedDeleted);
+        const beforeJson = JSON.stringify(localTickets);
+        const afterJson = JSON.stringify(merged);
+        localStorage.setItem(STORAGE_KEY, afterJson);
+
+        const deletedChanged = JSON.stringify(localDeleted) !== JSON.stringify(combinedDeleted);
+        if (beforeJson !== afterJson || deletedChanged) {
+          await pushStateToRemote(merged, finalBudget, combinedDeleted);
+        }
+
+        refreshMonthSelector();
+        renderTicketsView();
+        renderProductsView();
+        updateSyncStatusUI();
+        if (showMessage) showBackupMessage(`Sincronizado (${merged.length} tickets)`);
+      } catch (err) {
+        console.warn("Error al sincronizar:", err);
+        updateSyncStatusUI("Sin conexión o error de enlace");
+        if (showMessage) showBackupMessage("No se pudo sincronizar");
+      } finally {
+        isSyncInProgress = false;
+      }
+    }
+
+    function startAutoSyncLoop() {
+      if (autoSyncIntervalId) clearInterval(autoSyncIntervalId);
+      autoSyncIntervalId = setInterval(() => {
+        if (!document.hidden && getSyncEndpoint()) {
+          syncNow(false);
+        }
+      }, 15000);
+
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden && getSyncEndpoint()) {
+          syncNow(false);
+        }
+      });
+
+      window.addEventListener("focus", () => {
+        if (getSyncEndpoint()) {
+          syncNow(false);
+        }
+      });
+    }
+
     function normalizeImportedJSON(data) {
-      if (data && typeof data === "object" && !Array.isArray(data) && typeof data.budget === "number" && data.budget > 0) {
-        localStorage.setItem(BUDGET_KEY, String(data.budget));
+      if (data && typeof data === "object" && !Array.isArray(data)) {
+        if (typeof data.budget === "number" && data.budget > 0) {
+          localStorage.setItem(BUDGET_KEY, String(data.budget));
+        }
+        if (data.deletedIds && typeof data.deletedIds === "object") {
+          saveDeletedIds(mergeDeletedIds(loadDeletedIds(), data.deletedIds));
+        }
       }
       const rawList = Array.isArray(data) ? data : (Array.isArray(data?.tickets) ? data.tickets : []);
       return rawList
@@ -1014,7 +1163,7 @@
         renderTicketsView();
         renderProductsView();
         showBackupMessage(`Importados ${imported.length} tickets`);
-        await pushTicketsToRemote(merged);
+        await pushStateToRemote(merged, loadBudget(), loadDeletedIds());
       };
       reader.readAsText(file, "UTF-8");
     }
@@ -1023,7 +1172,10 @@
     function openActionMenu() { toggleModal("actionMenuModal", true); }
     function closeActionMenu() { toggleModal("actionMenuModal", false); }
     function openPasteModal() { closeActionMenu(); toggleModal("pasteReceiptModal", true); }
-    function closePasteModal() { toggleModal("pasteReceiptModal", false); }
+    function closePasteModal() {
+      stopVoiceDictation();
+      toggleModal("pasteReceiptModal", false);
+    }
 
     function openBlankReviewModal() {
       closeActionMenu();
@@ -1105,21 +1257,326 @@
       if (!isTickets) renderProductsView();
     }
 
-    // --- Texto pegado o escrito ---
+    // --- Dictado por voz inteligente en español (con "coma" -> nueva línea y números hablados) ---
+    const SPANISH_ONES = {
+      cero: 0, un: 1, uno: 1, una: 1, dos: 2, tres: 3, cuatro: 4,
+      cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9
+    };
+
+    const SPANISH_TEENS = {
+      diez: 10, once: 11, doce: 12, trece: 13, catorce: 14, quince: 15,
+      dieciseis: 16, dieciséis: 16, diecisiete: 17, dieciocho: 18, diecinueve: 19
+    };
+
+    const SPANISH_TENS = {
+      veinte: 20, veintiun: 21, veintiuno: 21, veintiuna: 21,
+      veintidos: 22, veintidós: 22, veintitres: 23, veintitrés: 23,
+      veinticuatro: 24, veinticinco: 25, veintiseis: 26, veintiséis: 26,
+      veintisiete: 27, veintiocho: 28, veintinueve: 29,
+      treinta: 30, cuarenta: 40, cincuenta: 50, sesenta: 60,
+      setenta: 70, ochenta: 80, noventa: 90
+    };
+
+    function parseSpanishNumberSequence(tokens, startIdx) {
+      let idx = startIdx;
+      let val = 0;
+      let consumed = 0;
+
+      if (idx < tokens.length && SPANISH_TENS[tokens[idx]] !== undefined) {
+        val += SPANISH_TENS[tokens[idx]];
+        idx++;
+        consumed++;
+        if (idx + 1 < tokens.length && tokens[idx] === "y" && SPANISH_ONES[tokens[idx + 1]] !== undefined) {
+          val += SPANISH_ONES[tokens[idx + 1]];
+          idx += 2;
+          consumed += 2;
+        }
+        return { value: val, consumed };
+      }
+
+      if (idx < tokens.length && SPANISH_TEENS[tokens[idx]] !== undefined) {
+        return { value: SPANISH_TEENS[tokens[idx]], consumed: 1 };
+      }
+
+      if (idx < tokens.length && SPANISH_ONES[tokens[idx]] !== undefined) {
+        return { value: SPANISH_ONES[tokens[idx]], consumed: 1 };
+      }
+
+      return null;
+    }
+
+    function normalizeSpokenNumbersInText(text) {
+      if (!text) return "";
+      let out = String(text)
+        .replace(/\b(euros?|eur)\b/gi, " ")
+        .replace(/(\d+)\s+(?:coma|con|punto)\s+(\d{1,2})\b/gi, (_, intPart, decPart) => {
+          const dec = decPart.length === 1 ? `${decPart}0` : decPart.slice(0, 2);
+          return `${intPart},${dec}`;
+        });
+
+      const tokens = out.split(/\s+/);
+      const result = [];
+      let i = 0;
+
+      while (i < tokens.length) {
+        const lower = tokens[i].toLowerCase();
+        const intNumMatch = lower.match(/^(\d{1,4})$/);
+        const sepIdx = (i + 1 < tokens.length && /^(coma|con|punto)$/.test(tokens[i + 1].toLowerCase())) ? i + 1 : -1;
+
+        if (intNumMatch && sepIdx !== -1) {
+          const afterSep = sepIdx + 1;
+          if (afterSep < tokens.length && /^\d{1,2}$/.test(tokens[afterSep])) {
+            const dec = tokens[afterSep].length === 1 ? `${tokens[afterSep]}0` : tokens[afterSep].slice(0, 2);
+            result.push(`${intNumMatch[1]},${dec}`);
+            i = afterSep + 1;
+            continue;
+          }
+          const spokenDec = parseSpanishNumberSequence(tokens.map((t) => t.toLowerCase()), afterSep);
+          if (spokenDec && spokenDec.value >= 0 && spokenDec.value < 100) {
+            const decStr = String(spokenDec.value).padStart(2, "0");
+            result.push(`${intNumMatch[1]},${decStr}`);
+            i = afterSep + spokenDec.consumed;
+            continue;
+          }
+        }
+
+        const spokenInt = parseSpanishNumberSequence(tokens.map((t) => t.toLowerCase()), i);
+        if (spokenInt) {
+          const nextAfterInt = i + spokenInt.consumed;
+          if (nextAfterInt < tokens.length && /^(coma|con|punto)$/.test(tokens[nextAfterInt].toLowerCase())) {
+            const afterSep = nextAfterInt + 1;
+            if (afterSep < tokens.length && /^\d{1,2}$/.test(tokens[afterSep])) {
+              const dec = tokens[afterSep].length === 1 ? `${tokens[afterSep]}0` : tokens[afterSep].slice(0, 2);
+              result.push(`${spokenInt.value},${dec}`);
+              i = afterSep + 1;
+              continue;
+            }
+            const spokenDec = parseSpanishNumberSequence(tokens.map((t) => t.toLowerCase()), afterSep);
+            if (spokenDec && spokenDec.value >= 0 && spokenDec.value < 100) {
+              const decStr = String(spokenDec.value).padStart(2, "0");
+              result.push(`${spokenInt.value},${decStr}`);
+              i = afterSep + spokenDec.consumed;
+              continue;
+            }
+          }
+          if (spokenInt.consumed >= 2 || SPANISH_TENS[lower] !== undefined || SPANISH_TEENS[lower] !== undefined) {
+            result.push(String(spokenInt.value));
+            i += spokenInt.consumed;
+            continue;
+          }
+        }
+
+        result.push(tokens[i]);
+        i++;
+      }
+
+      return result.join(" ").replace(/\s+/g, " ").trim();
+    }
+
+    function formatVoiceTranscript(rawTranscript) {
+      if (!rawTranscript) return "";
+      let s = String(rawTranscript).toLowerCase().trim();
+
+      // Convierte la palabra hablada "coma" (o "siguiente línea" / "punto y coma") en salto de línea
+      s = s
+        .replace(/\b(?:punto\s+y\s+coma|siguiente\s+l[ií]nea|nueva\s+l[ií]nea|coma)\b/gi, "\n")
+        .replace(/[,;]+/g, "\n");
+
+      const lines = s
+        .split(/\r?\n/)
+        .map((line) => normalizeSpokenNumbersInText(line))
+        .map((line) => line.replace(/^[-–—•·\s]+|[-–—•·\s]+$/g, "").trim())
+        .filter((line) => line.length > 0);
+
+      return lines.join("\n");
+    }
+
+    function updateVoiceDictationUI(listening, statusMsg) {
+      isVoiceListening = listening;
+      const btn = document.getElementById("voiceDictationBtn");
+      const icon = document.getElementById("voiceDictationIcon");
+      const label = document.getElementById("voiceDictationLabel");
+      const status = document.getElementById("voiceDictationStatus");
+
+      if (btn && icon && label) {
+        if (listening) {
+          btn.className = "flex-1 bg-rose-600 hover:bg-rose-700 active:scale-95 text-white font-extrabold text-xs py-2.5 px-3 rounded-xl shadow-sm transition flex items-center justify-center gap-1.5 animate-pulse";
+          icon.textContent = "⏹️";
+          label.textContent = "Detener voz";
+        } else {
+          btn.className = "flex-1 bg-teal-600 hover:bg-teal-700 active:scale-95 text-white font-extrabold text-xs py-2.5 px-3 rounded-xl shadow-sm transition flex items-center justify-center gap-1.5";
+          icon.textContent = "🎤";
+          label.textContent = "Dictar por voz";
+        }
+      }
+      if (status && statusMsg) {
+        status.innerHTML = statusMsg;
+      }
+    }
+
+    function stopVoiceDictation() {
+      if (speechRecognition && isVoiceListening) {
+        try {
+          speechRecognition.stop();
+        } catch (e) {
+          console.warn("Error deteniendo dictado:", e);
+        }
+      }
+      isVoiceListening = false;
+      updateVoiceDictationUI(false);
+    }
+
+    function toggleVoiceDictation() {
+      if (isVoiceListening) {
+        stopVoiceDictation();
+        updateVoiceDictationUI(false, "Dictado detenido. Revisa el texto o pulsa <strong>Analizar y revisar</strong>.");
+        return;
+      }
+
+      const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SpeechRec) {
+        updateVoiceDictationUI(false, "Tu navegador no soporta dictado por voz directo. Usa el micrófono del teclado de Android o escribe el texto.");
+        return;
+      }
+
+      const textarea = document.getElementById("rawReceiptTextInput");
+      voiceBaseText = (textarea.value || "").trim();
+      voiceSessionFinal = "";
+
+      const rec = new SpeechRec();
+      speechRecognition = rec;
+      rec.lang = "es-ES";
+      rec.continuous = true;
+      rec.interimResults = true;
+      rec.maxAlternatives = 3;
+
+      rec.onstart = () => {
+        updateVoiceDictationUI(true, "Escuchando... di el producto, el precio y <strong>«coma»</strong> para pasar al siguiente.");
+      };
+
+      rec.onresult = (event) => {
+        let finalChunk = "";
+        let interimChunk = "";
+
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const res = event.results[i];
+          const transcript = res[0]?.transcript || "";
+          if (res.isFinal) {
+            finalChunk += " " + transcript;
+          } else {
+            interimChunk += " " + transcript;
+          }
+        }
+
+        if (finalChunk.trim()) {
+          const formattedFinal = formatVoiceTranscript(finalChunk);
+          if (formattedFinal) {
+            voiceSessionFinal = voiceSessionFinal
+              ? `${voiceSessionFinal}\n${formattedFinal}`
+              : formattedFinal;
+          }
+        }
+
+        const formattedInterim = formatVoiceTranscript(interimChunk);
+        const combinedSession = [voiceSessionFinal, formattedInterim].filter(Boolean).join("\n");
+        textarea.value = [voiceBaseText, combinedSession].filter(Boolean).join("\n");
+        textarea.scrollTop = textarea.scrollHeight;
+      };
+
+      rec.onerror = (event) => {
+        console.warn("Error reconocimiento de voz:", event.error);
+        let msg = "No se pudo escuchar bien. Inténtalo de nuevo o escribe en el cuadro.";
+        if (event.error === "not-allowed" || event.error === "service-not-allowed") {
+          msg = "Permiso de micrófono denegado. Usa el <strong>micrófono de tu teclado de Android</strong> o actívalo en ajustes.";
+        } else if (event.error === "no-speech") {
+          msg = "No se detectó voz. Pulsa <strong>Dictar por voz</strong> y habla cerca del micrófono.";
+        }
+        isVoiceListening = false;
+        updateVoiceDictationUI(false, msg);
+      };
+
+      rec.onend = () => {
+        if (isVoiceListening) {
+          try {
+            rec.start();
+          } catch (e) {
+            isVoiceListening = false;
+            updateVoiceDictationUI(false, "Dictado finalizado. Pulsa <strong>Analizar y revisar</strong>.");
+          }
+        } else {
+          updateVoiceDictationUI(false);
+        }
+      };
+
+      try {
+        rec.start();
+      } catch (e) {
+        updateVoiceDictationUI(false, "No se pudo iniciar el micrófono.");
+      }
+    }
+
+    function clearReceiptTextInput() {
+      stopVoiceDictation();
+      voiceBaseText = "";
+      voiceSessionFinal = "";
+      document.getElementById("rawReceiptTextInput").value = "";
+      updateVoiceDictationUI(false, "Texto borrado. Di por ejemplo: <strong>\"plátano 1,80 coma leche 1,84\"</strong>.");
+    }
+
     function fillSampleText() {
+      stopVoiceDictation();
       document.getElementById("rawReceiptTextInput").value =
-        "MERCADONA\nPLATANO CANARIAS\n0,620 kg x 2,10 €/kg\n1,30\n2 LECHE ENTERA 1,84\nPAN INTEGRAL 1,55\nDTO FIDELIDAD -0,25\nTOTAL 4,44";
+        "plátano 1,80\ngalletas 4,80\nleche entera 1,84\npan integral 1,55";
+    }
+
+    function parseLoosePriceFromText(text) {
+      if (!text) return null;
+      const normalized = normalizeSpokenNumbersInText(String(text));
+      const match = normalized.match(/(-?\d{1,4}(?:[.,]\d{1,2})?)\s*€?\s*$/);
+      if (!match) return null;
+      return parsePrice(match[1]);
     }
 
     function convertTextToReview() {
-      const raw = document.getElementById("rawReceiptTextInput").value || "";
+      stopVoiceDictation();
+      const raw = formatVoiceTranscript((document.getElementById("rawReceiptTextInput").value || "").trim());
+      document.getElementById("rawReceiptTextInput").value = raw;
+
       const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
       const analysis = analyzeReceiptLinesLocally(lines);
+
+      let productos = Array.isArray(analysis.productos) ? [...analysis.productos] : [];
+
+      if (!productos.length && lines.length > 0) {
+        productos = lines
+          .filter((l) => !/^\s*total\b/i.test(l))
+          .map((l, idx) => {
+            if (idx === 0 && analysis.comercio && l.toUpperCase().includes(analysis.comercio.toUpperCase()) && lines.length > 1) {
+              return null;
+            }
+            const parsedAmt = parseLoosePriceFromText(l);
+            const cleanName = normalizeSpokenNumbersInText(l)
+              .replace(/(-?\d{1,4}(?:[.,]\d{1,2})?)\s*€?\s*$/, "")
+              .replace(/[-–—:;,.]+$/g, "")
+              .trim();
+            return {
+              nombre: cleanName || l,
+              cantidad: 1,
+              importeLinea: parsedAmt !== null && Number.isFinite(parsedAmt) ? parsedAmt : 0
+            };
+          })
+          .filter(Boolean);
+      }
+
+      if (!productos.length) {
+        productos = [{ nombre: raw || "Ticket manual", cantidad: 1, importeLinea: 0 }];
+      }
+
       closePasteModal();
       openReviewModal({
         comercio: analysis.comercio,
         fecha: analysis.fecha || new Date().toISOString().slice(0, 10),
-        productos: analysis.productos.length ? analysis.productos : [{ nombre: "", cantidad: 1, importeLinea: 0 }],
+        productos,
         totalTicketDetectado: analysis.totalDetectado
       });
     }
@@ -1282,7 +1739,7 @@
         });
       } catch (err) {
         console.error(err);
-        alert("No se pudo ejecutar el OCR óptico en este entorno. Usa 'Texto' o 'Manual'.");
+        alert("No se pudo ejecutar el OCR óptico en este entorno. Usa 'Voz / Texto' o 'Manual'.");
         openReviewModal({
           comercio: "",
           fecha: new Date().toISOString().slice(0, 10),
@@ -1376,7 +1833,7 @@
         if (found) return found.charAt(0) + found.slice(1).toLowerCase();
       }
       const first = lines[0] || "";
-      if (first && !/\d+[.,]\d{2}/.test(first) && !IGNORE_LINE_REGEX.test(first) && first.length >= 3 && first.length <= 32) {
+      if (first && !/\d+[.,]\d{1,2}/.test(first) && !IGNORE_LINE_REGEX.test(first) && first.length >= 3 && first.length <= 32) {
         return first.trim();
       }
       return "";
@@ -1406,11 +1863,14 @@
       let pendingQuantity = 1;
 
       for (let i = 0; i < lines.length; i++) {
-        let line = lines[i].replace(/\s+[ABCDE]\s*$/i, "").replace(/\s+/g, " ").trim();
+        let line = normalizeSpokenNumbersInText(lines[i])
+          .replace(/\s+[ABCDE]\s*$/i, "")
+          .replace(/\s+/g, " ")
+          .trim();
         if (!line) continue;
 
         if (/\btotal\b/i.test(line) && !/subtotal/i.test(line)) {
-          const totMatch = line.match(/(-?\d{1,4}[.,]\d{2})\s*€?$/);
+          const totMatch = line.match(/(-?\d{1,4}(?:[.,]\d{1,2})?)\s*€?$/);
           if (totMatch) {
             const p = parsePrice(totMatch[1]);
             if (p !== null && p > 0) totalDetectado = p;
@@ -1433,7 +1893,7 @@
         }
 
         if (DISCOUNT_LINE_REGEX.test(line)) {
-          const dMatch = line.match(/(-?\d{1,4}[.,]\d{2})\s*€?$/);
+          const dMatch = line.match(/(-?\d{1,4}(?:[.,]\d{1,2})?)\s*€?$/);
           if (dMatch && productos.length > 0) {
             const rawNum = parsePrice(dMatch[1]);
             if (rawNum !== null) {
@@ -1449,7 +1909,7 @@
           continue;
         }
 
-        const mPriceEnd = line.match(/(.+?)\s+(-?\d{1,4}[.,]\d{2})\s*€?$/);
+        const mPriceEnd = line.match(/(.+?)\s+(-?\d{1,4}(?:[.,]\d{1,2})?)\s*€?$/);
         if (mPriceEnd) {
           const price = parsePrice(mPriceEnd[2]);
           if (price !== null && price > 0 && price < 5000) {
@@ -1478,7 +1938,7 @@
           }
         }
 
-        const soloPrecio = line.match(/^(-?\d{1,4}[.,]\d{2})\s*€?$/);
+        const soloPrecio = line.match(/^(-?\d{1,4}(?:[.,]\d{1,2})?)\s*€?$/);
         if (soloPrecio && pendingDescription) {
           const price = parsePrice(soloPrecio[1]);
           if (price !== null && price > 0 && price < 5000) {
@@ -1504,7 +1964,25 @@
       return { comercio, fecha, productos, totalDetectado };
     }
 
-    // --- Filas editables en revisión ---
+    // --- Filas editables en revisión (con soporte robusto de decimales con coma o punto) ---
+    function formatDecimalForInput(num) {
+      const val = Number(num) || 0;
+      return (Math.round(val * 100) / 100).toFixed(2).replace(".", ",");
+    }
+
+    function parseDecimalInput(rawVal) {
+      if (typeof rawVal === "number") {
+        return Number.isFinite(rawVal) ? Math.round(rawVal * 100) / 100 : 0;
+      }
+      const cleaned = String(rawVal ?? "")
+        .trim()
+        .replace(/€/g, "")
+        .replace(/\s+/g, "")
+        .replace(",", ".");
+      const num = Number(cleaned);
+      return Number.isFinite(num) ? Math.round(num * 100) / 100 : 0;
+    }
+
     function renderReviewRows() {
       const container = document.getElementById("reviewItemsContainer");
       container.innerHTML = "";
@@ -1513,15 +1991,15 @@
         div.className = "bg-slate-50 border border-slate-200 rounded-2xl p-2.5 space-y-2";
         div.innerHTML = `
           <div class="flex items-center gap-2">
-            <input type="text" value="${escapeHtml(item.nombre)}" onchange="editRow(${idx}, 'nombre', this.value)"
+            <input type="text" value="${escapeHtml(item.nombre)}" oninput="editRow(${idx}, 'nombre', this.value)" onchange="editRow(${idx}, 'nombre', this.value)"
               placeholder="Producto" class="flex-1 bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs font-semibold">
-            <input type="number" step="0.01" value="${item.importeLinea}" onchange="editRow(${idx}, 'importeLinea', this.value)"
-              class="w-20 bg-white border border-slate-200 rounded-xl px-2 py-1.5 text-xs font-bold text-right">
+            <input type="text" inputmode="decimal" value="${formatDecimalForInput(item.importeLinea)}" oninput="editRow(${idx}, 'importeLinea', this.value)" onchange="editRow(${idx}, 'importeLinea', this.value)"
+              class="w-24 bg-white border border-slate-200 rounded-xl px-2 py-1.5 text-xs font-bold text-right">
           </div>
           <div class="flex items-center justify-between text-[11px] text-slate-500">
             <label class="inline-flex items-center gap-1">
               <span>Ud:</span>
-              <input type="number" min="1" value="${item.cantidad || 1}" onchange="editRow(${idx}, 'cantidad', this.value)"
+              <input type="number" min="1" value="${item.cantidad || 1}" oninput="editRow(${idx}, 'cantidad', this.value)" onchange="editRow(${idx}, 'cantidad', this.value)"
                 class="w-12 bg-white border border-slate-200 rounded-lg px-1.5 py-0.5 text-center font-semibold">
             </label>
             <div class="flex items-center gap-2">
@@ -1538,10 +2016,9 @@
     function editRow(idx, field, val) {
       const row = currentReviewTicket.productos[idx];
       if (!row) return;
-      if (field === "nombre") row.nombre = val.trim();
+      if (field === "nombre") row.nombre = String(val || "").trim();
       if (field === "importeLinea") {
-        const num = parseFloat(String(val).replace(",", "."));
-        row.importeLinea = Number.isFinite(num) ? Math.round(num * 100) / 100 : 0;
+        row.importeLinea = parseDecimalInput(val);
       }
       if (field === "cantidad") {
         row.cantidad = Math.max(1, parseInt(val, 10) || 1);
@@ -1571,7 +2048,7 @@
 
     function updateReviewTotal() {
       const sum = Math.round(
-        currentReviewTicket.productos.reduce((acc, p) => acc + (Number(p.importeLinea) || 0), 0) * 100
+        currentReviewTicket.productos.reduce((acc, p) => acc + parseDecimalInput(p.importeLinea), 0) * 100
       ) / 100;
       document.getElementById("reviewCalculatedTotal").textContent = formatEuro(sum);
       const labelEl = document.getElementById("reviewTotalLabel");
@@ -1587,30 +2064,62 @@
     }
 
     async function saveReviewedTicket() {
-      const comercio = document.getElementById("reviewStoreInput").value.trim() || "Sin comercio";
-      const fecha = document.getElementById("reviewDateInput").value || new Date().toISOString().slice(0, 10);
-      const productos = currentReviewTicket.productos.filter(
-        (p) => p.nombre || (Number(p.importeLinea) || 0) > 0
-      );
-      const total = Math.round(productos.reduce((acc, p) => acc + (Number(p.importeLinea) || 0), 0) * 100) / 100;
+      try {
+        const storeInput = document.getElementById("reviewStoreInput");
+        const dateInput = document.getElementById("reviewDateInput");
 
-      const list = loadTickets();
-      const nowTs = Date.now();
+        const comercio = (storeInput ? storeInput.value : "").trim() || "Sin comercio";
+        const fecha = (dateInput ? dateInput.value : "") || new Date().toISOString().slice(0, 10);
 
-      if (currentReviewTicket.id) {
-        const idx = list.findIndex((t) => t.id === currentReviewTicket.id);
-        if (idx >= 0) {
-          list[idx] = {
-            ...list[idx],
-            comercio,
-            fecha,
-            productos,
-            total,
-            updatedAt: nowTs
-          };
+        const rawItems = Array.isArray(currentReviewTicket.productos) ? currentReviewTicket.productos : [];
+        let productos = rawItems
+          .map((p) => ({
+            nombre: String(p.nombre || "").trim(),
+            cantidad: Math.max(1, Number(p.cantidad) || 1),
+            importeLinea: parseDecimalInput(p.importeLinea)
+          }))
+          .filter((p) => p.nombre.length > 0 || p.importeLinea !== 0);
+
+        if (!productos.length) {
+          productos = [{ nombre: "Compra", cantidad: 1, importeLinea: 0 }];
+        }
+
+        const total = Math.round(productos.reduce((acc, p) => acc + parseDecimalInput(p.importeLinea), 0) * 100) / 100;
+
+        const list = loadTickets();
+        const nowTs = Date.now();
+        const targetId = currentReviewTicket.id || ("tkt_" + nowTs);
+
+        const deletedMap = loadDeletedIds();
+        if (deletedMap[targetId]) {
+          delete deletedMap[targetId];
+          saveDeletedIds(deletedMap);
+        }
+
+        if (currentReviewTicket.id) {
+          const idx = list.findIndex((t) => t.id === currentReviewTicket.id);
+          if (idx >= 0) {
+            list[idx] = {
+              ...list[idx],
+              comercio,
+              fecha,
+              productos,
+              total,
+              updatedAt: nowTs
+            };
+          } else {
+            list.unshift({
+              id: targetId,
+              comercio,
+              fecha,
+              productos,
+              total,
+              updatedAt: nowTs
+            });
+          }
         } else {
           list.unshift({
-            id: currentReviewTicket.id,
+            id: targetId,
             comercio,
             fecha,
             productos,
@@ -1618,27 +2127,21 @@
             updatedAt: nowTs
           });
         }
-      } else {
-        list.unshift({
-          id: "tkt_" + nowTs,
-          comercio,
-          fecha,
-          productos,
-          total,
-          updatedAt: nowTs
-        });
+
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
+
+        closeReviewModal();
+        refreshMonthSelector();
+        renderTicketsView();
+        renderProductsView();
+        showBackupMessage(currentReviewTicket.id ? "Ticket actualizado" : "Ticket guardado");
+        await pushStateToRemote(list, loadBudget(), loadDeletedIds());
+      } catch (err) {
+        console.error("Error al guardar el ticket:", err);
+        showBackupMessage("No se pudo guardar el ticket");
       }
-
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
-
-      closeReviewModal();
-      refreshMonthSelector();
-      renderTicketsView();
-      renderProductsView();
-      await pushTicketsToRemote(list);
     }
 
-    // --- Almacenamiento local, edición y borrado con confirmación ---
     function loadTickets() {
       try {
         return JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
@@ -1734,13 +2237,16 @@
 
     async function confirmDeleteTicket() {
       if (!pendingDeleteTicketId) return;
-      const next = loadTickets().filter((t) => t.id !== pendingDeleteTicketId);
+      const targetId = pendingDeleteTicketId;
+      const next = loadTickets().filter((t) => t.id !== targetId);
+      const updatedDeleted = markTicketAsDeleted(targetId, Date.now());
       localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
       closeDeleteConfirmModal();
       refreshMonthSelector();
       renderTicketsView();
       renderProductsView();
-      await pushTicketsToRemote(next);
+      showBackupMessage("Ticket borrado y sincronizando...");
+      await pushStateToRemote(next, loadBudget(), updatedDeleted);
     }
 
     function renderProductsView() {
@@ -1783,6 +2289,7 @@
     updateSyncStatusUI();
     refreshMonthSelector();
     renderTicketsView();
+    startAutoSyncLoop();
     if (getSyncEndpoint()) {
       syncNow(false);
     }
