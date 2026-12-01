@@ -1,0 +1,1791 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>MiCesta - Control de Gastos y Presupuesto</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background-color: #f8fafc;
+      -webkit-tap-highlight-color: transparent;
+    }
+  </style>
+</head>
+<body class="text-slate-800 min-h-screen pb-24">
+
+  <!-- Datos incrustados directamente en el HTML para portabilidad total -->
+  <script id="micesta-embedded-data" type="application/json">{"tickets":[],"budget":0}</script>
+
+  <!-- Banner de estado OCR -->
+  <div id="localOcrStatusBanner" class="fixed top-3 left-1/2 -translate-x-1/2 z-[70] bg-slate-900 text-white text-xs font-bold px-4 py-2.5 rounded-full shadow-2xl border border-white/15 hidden flex items-center gap-2">
+    <span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
+    <span id="localOcrStatusText">Preparando motor óptico...</span>
+  </div>
+
+  <!-- Cabecera -->
+  <header class="bg-gradient-to-br from-emerald-700 via-emerald-600 to-teal-700 text-white rounded-b-3xl shadow-md px-4 pt-5 pb-6">
+    <div class="max-w-md mx-auto space-y-3.5">
+      <div class="flex items-center justify-between gap-2">
+        <div>
+          <h1 class="text-xl font-extrabold tracking-tight">MiCesta</h1>
+          <p id="syncStatusSubtext" class="text-[11px] text-emerald-100">Modo local · Sincronización no configurada</p>
+        </div>
+        <select id="monthSelector" onchange="renderTicketsView()" class="bg-white/15 border border-white/20 text-white text-xs font-bold rounded-xl px-3 py-1.5 focus:outline-none">
+          <option value="ALL" class="text-slate-800">Todos los meses</option>
+        </select>
+      </div>
+
+      <!-- Tarjeta de Presupuesto, Gastado y Restante -->
+      <div class="bg-white/15 border border-white/20 rounded-2xl p-4 space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <div>
+            <span class="text-[10px] uppercase tracking-wider font-bold text-emerald-100 block">Presupuesto asignado</span>
+            <div class="flex items-center gap-2 mt-0.5">
+              <span id="budgetDisplayAmount" class="text-lg font-extrabold text-white">Sin definir</span>
+              <button type="button" onclick="openBudgetModal()" class="text-[11px] bg-white/20 hover:bg-white/30 active:scale-95 text-white font-bold px-2.5 py-0.5 rounded-lg transition">
+                ✏️ Fijar
+              </button>
+            </div>
+          </div>
+          <div class="text-right bg-black/15 rounded-xl px-3 py-1.5">
+            <span class="text-[10px] uppercase font-semibold text-emerald-100 block">Tickets</span>
+            <span id="totalReceiptsCount" class="text-base font-extrabold">0</span>
+          </div>
+        </div>
+
+        <!-- Barra visual de consumo de presupuesto -->
+        <div id="budgetProgressWrapper" class="hidden space-y-1">
+          <div class="w-full h-2.5 bg-black/25 rounded-full overflow-hidden">
+            <div id="budgetProgressBar" class="h-full bg-emerald-300 rounded-full transition-all duration-300" style="width: 0%;"></div>
+          </div>
+          <div class="flex justify-between text-[10px] font-semibold text-emerald-100">
+            <span id="budgetPercentText">0% usado</span>
+            <span id="budgetStatusBadge">Dentro de presupuesto</span>
+          </div>
+        </div>
+
+        <!-- Comparativa Gastado vs Queda disponible -->
+        <div class="grid grid-cols-2 gap-2 pt-1 border-t border-white/15">
+          <div class="bg-black/15 rounded-xl p-2.5">
+            <span class="text-[10px] uppercase tracking-wider font-semibold text-emerald-100 block">Gastado en tickets</span>
+            <div id="totalMonthAmount" class="text-xl font-extrabold mt-0.5 text-white">0,00 €</div>
+          </div>
+          <div class="bg-black/15 rounded-xl p-2.5">
+            <span id="remainingLabel" class="text-[10px] uppercase tracking-wider font-semibold text-emerald-100 block">Te queda disponible</span>
+            <div id="remainingBudgetAmount" class="text-xl font-extrabold mt-0.5 text-emerald-200">—</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Barra de Sincronización entre 2 teléfonos + Copia de seguridad -->
+      <div class="bg-black/15 border border-white/15 rounded-2xl p-2.5 space-y-2">
+        <div class="flex items-center justify-between text-[10px] uppercase tracking-wider font-bold text-emerald-100 px-1">
+          <span>Sincronización y respaldos</span>
+          <span id="backupFeedback" class="text-amber-200 normal-case font-semibold"></span>
+        </div>
+
+        <div class="grid grid-cols-2 gap-1.5">
+          <button type="button" onclick="syncNow(true)" class="bg-emerald-400 hover:bg-emerald-300 active:scale-95 text-slate-950 font-extrabold text-xs py-2 px-3 rounded-xl shadow-sm transition">
+            🔄 Sincronizar ahora
+          </button>
+          <button type="button" onclick="openSyncConfigModal()" class="bg-white/20 hover:bg-white/30 active:scale-95 text-white font-bold text-xs py-2 px-3 rounded-xl transition">
+            ⚙️ Configurar URL
+          </button>
+        </div>
+
+        <button type="button" onclick="saveSelfContainedHTML()" class="w-full bg-amber-400 hover:bg-amber-300 active:scale-98 text-slate-950 font-extrabold text-xs py-2 px-3 rounded-xl shadow-sm flex items-center justify-center gap-1.5 transition">
+          <span>💾 Guardar datos dentro de este HTML</span>
+        </button>
+
+        <div class="grid grid-cols-3 gap-1.5">
+          <button type="button" onclick="exportTicketsJSON()" class="bg-white/15 hover:bg-white/25 active:scale-95 text-white font-bold text-[11px] py-1.5 px-2 rounded-xl transition">
+            Exportar JSON
+          </button>
+          <button type="button" onclick="exportTicketsCSV()" class="bg-white/15 hover:bg-white/25 active:scale-95 text-white font-bold text-[11px] py-1.5 px-2 rounded-xl transition">
+            Exportar CSV
+          </button>
+          <label class="bg-white/20 hover:bg-white/30 active:scale-95 text-white font-bold text-[11px] py-1.5 px-2 rounded-xl text-center cursor-pointer transition">
+            <span>Importar</span>
+            <input type="file" accept=".json,.csv,application/json,text/csv" onchange="handleImportFile(event)" class="hidden">
+          </label>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Contenido principal -->
+  <main class="max-w-md mx-auto px-4 pt-4 space-y-4">
+    <!-- Pestañas -->
+    <div class="flex gap-2">
+      <button id="tab-tickets" type="button" onclick="switchTab('tickets')" class="flex-1 py-2.5 px-3 rounded-xl font-bold text-xs bg-emerald-600 text-white shadow-sm">
+        Tickets
+      </button>
+      <button id="tab-products" type="button" onclick="switchTab('products')" class="flex-1 py-2.5 px-3 rounded-xl font-bold text-xs bg-white text-slate-600 border border-slate-200">
+        Por Producto
+      </button>
+    </div>
+
+    <!-- Vista Tickets -->
+    <section id="view-tickets" class="space-y-3"></section>
+
+    <!-- Vista Productos -->
+    <section id="view-products" class="hidden space-y-3">
+      <input id="productSearchInput" type="text" oninput="renderProductsView()" placeholder="Buscar producto (ej. leche, pan, café)..."
+        class="w-full bg-white border border-slate-200 rounded-2xl px-4 py-2.5 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-emerald-500">
+      <div id="productsList" class="space-y-2"></div>
+    </section>
+  </main>
+
+  <!-- Botón flotante + -->
+  <button type="button" onclick="openActionMenu()" aria-label="Añadir ticket"
+    class="fixed bottom-6 right-6 w-14 h-14 rounded-2xl bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white shadow-xl flex items-center justify-center text-2xl font-bold z-30">
+    +
+  </button>
+
+  <!-- Modal Presupuesto -->
+  <div id="budgetModal" class="fixed inset-0 bg-slate-900/60 hidden items-center justify-center z-[60] p-4">
+    <div class="bg-white w-full max-w-sm rounded-3xl p-5 shadow-2xl space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="font-extrabold text-base text-slate-900">Fijar presupuesto</h3>
+        <button type="button" onclick="closeBudgetModal()" class="px-2.5 py-1 rounded-lg bg-slate-100 text-xs font-bold text-slate-600">Cerrar</button>
+      </div>
+      <p class="text-xs text-slate-500 leading-relaxed">
+        Indica el presupuesto máximo (por ejemplo, <strong>800</strong> €). La app te irá descontando cada ticket y mostrará cuánto te queda.
+      </p>
+      <div>
+        <label class="text-[10px] font-bold uppercase text-slate-400">Importe del presupuesto (€)</label>
+        <input id="budgetAmountInput" type="number" step="0.01" min="0" placeholder="800"
+          class="w-full mt-1 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-base font-extrabold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500">
+      </div>
+      <div class="flex items-center justify-between gap-2 pt-1">
+        <button type="button" onclick="clearBudgetAmount()" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold text-xs">
+          Quitar límite
+        </button>
+        <button type="button" onclick="saveBudgetAmount()" class="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs shadow">
+          Guardar presupuesto
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Sincronización: URL de Google Apps Script -->
+  <div id="syncConfigModal" class="fixed inset-0 bg-slate-900/60 hidden items-center justify-center z-[60] p-4">
+    <div class="bg-white w-full max-w-md rounded-3xl p-5 shadow-2xl space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="font-extrabold text-base text-slate-900">Sincronizar 2 teléfonos</h3>
+        <button type="button" onclick="closeSyncConfigModal()" class="px-2.5 py-1 rounded-lg bg-slate-100 text-xs font-bold text-slate-600">Cerrar</button>
+      </div>
+      <p class="text-xs text-slate-500 leading-relaxed">
+        Pega aquí la URL de tu <strong>Aplicación web de Google Apps Script</strong> (termina en <code>/exec</code>). Usa la misma URL en ambos teléfonos para que compartan los tickets.
+      </p>
+      <div>
+        <label class="text-[10px] font-bold uppercase text-slate-400">URL del puente (Apps Script)</label>
+        <input id="syncEndpointInput" type="url" placeholder="https://script.google.com/macros/s/.../exec"
+          class="w-full mt-1 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500">
+      </div>
+      <div class="flex items-center justify-between gap-2 pt-1">
+        <button type="button" onclick="clearSyncEndpoint()" class="px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-xs">
+          Quitar URL
+        </button>
+        <button type="button" onclick="saveSyncEndpoint()" class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs shadow">
+          Guardar y sincronizar
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 1: Menú de entrada -->
+  <div id="actionMenuModal" class="fixed inset-0 bg-slate-900/50 hidden items-end sm:items-center justify-center z-40 p-4">
+    <div class="bg-white w-full max-w-md rounded-3xl p-5 shadow-2xl space-y-3">
+      <div class="flex items-center justify-between">
+        <h3 class="font-extrabold text-base text-slate-800">Añadir compra</h3>
+        <button type="button" onclick="closeActionMenu()" class="px-2.5 py-1 rounded-lg bg-slate-100 text-xs font-bold text-slate-600">Cerrar</button>
+      </div>
+
+      <label class="w-full p-4 rounded-2xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-left flex items-center justify-between cursor-pointer">
+        <div>
+          <div class="font-bold text-sm text-emerald-950">Foto o imagen de ticket</div>
+          <div class="text-xs text-emerald-700">Limpieza de sombras + lectura espacial</div>
+        </div>
+        <span class="text-xs font-extrabold bg-emerald-600 text-white px-3 py-1.5 rounded-xl">Elegir</span>
+        <input type="file" accept="image/*" capture="environment" onchange="onImageSelected(event)" class="hidden">
+      </label>
+
+      <button type="button" onclick="openPasteModal()" class="w-full p-4 rounded-2xl bg-teal-50 hover:bg-teal-100 border border-teal-200 text-left flex items-center justify-between">
+        <div>
+          <div class="font-bold text-sm text-teal-950">Pegar o escribir texto del ticket</div>
+          <div class="text-xs text-teal-700">Agrupa peso, unidades y precios al instante</div>
+        </div>
+        <span class="text-xs font-extrabold bg-teal-600 text-white px-3 py-1.5 rounded-xl">Texto</span>
+      </button>
+
+      <button type="button" onclick="openBlankReviewModal()" class="w-full p-4 rounded-2xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-left flex items-center justify-between">
+        <div>
+          <div class="font-bold text-sm text-slate-900">Anotar a mano</div>
+          <div class="text-xs text-slate-500">Crea un ticket vacío y añade líneas</div>
+        </div>
+        <span class="text-xs font-extrabold bg-slate-800 text-white px-3 py-1.5 rounded-xl">Manual</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- Modal 2: Pegar texto de ticket -->
+  <div id="pasteReceiptModal" class="fixed inset-0 bg-slate-900/55 hidden items-end sm:items-center justify-center z-50 p-4">
+    <div class="bg-white w-full max-w-md rounded-3xl p-5 shadow-2xl space-y-3">
+      <div class="flex items-center justify-between">
+        <h3 class="font-extrabold text-base text-slate-800">Texto del ticket</h3>
+        <button type="button" onclick="closePasteModal()" class="px-2.5 py-1 rounded-lg bg-slate-100 text-xs font-bold text-slate-600">Cerrar</button>
+      </div>
+      <p class="text-xs text-slate-500">Pega o escribe el ticket (admite líneas con peso/unidades, descuentos o totales):</p>
+      <textarea id="rawReceiptTextInput" rows="8" placeholder="MERCADONA&#10;PLATANO CANARIAS&#10;0,620 kg x 2,10 €/kg&#10;1,30&#10;2 LECHE ENTERA 1,84&#10;TOTAL 3,14"
+        class="w-full bg-slate-50 border border-slate-200 rounded-2xl p-3 text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500"></textarea>
+      <div class="flex items-center justify-between pt-1">
+        <button type="button" onclick="fillSampleText()" class="text-xs font-bold text-slate-500 underline">Poner ejemplo</button>
+        <button type="button" onclick="convertTextToReview()" class="bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs px-4 py-2.5 rounded-xl">
+          Analizar y revisar
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 3: Encuadre y preprocesado visual en tiempo real -->
+  <div id="cropTicketModal" class="fixed inset-0 bg-slate-950/95 hidden flex-col justify-between z-50 p-4">
+    <div class="flex items-center justify-between text-white">
+      <button type="button" onclick="closeCropModal()" class="px-3 py-1.5 rounded-full bg-white/15 text-xs font-semibold">Cancelar</button>
+      <span class="text-xs font-bold">Encuadra el ticket</span>
+      <button type="button" onclick="scanCrop(true)" class="px-3 py-1.5 rounded-full bg-white/15 text-xs font-semibold">Usar toda</button>
+    </div>
+
+    <div class="flex-1 my-3 flex items-center justify-center overflow-hidden">
+      <div id="cropStage" class="relative inline-block max-w-full max-h-[55vh] select-none touch-none rounded-2xl overflow-hidden bg-black shadow-2xl">
+        <img id="cropPreviewImg" alt="Vista previa" class="block max-w-full max-h-[55vh] object-contain pointer-events-none">
+        <div id="cropSelectionBox" class="absolute border-2 border-emerald-400 rounded-xl bg-emerald-400/10 cursor-move" style="left:6%;top:8%;width:88%;height:84%;">
+          <span class="absolute -top-5 left-1 bg-emerald-500 text-slate-950 text-[10px] font-extrabold px-2 py-0.5 rounded">Zona Lectura</span>
+          <button type="button" data-handle="se" aria-label="Redimensionar" class="w-6 h-6 rounded-full bg-white border-2 border-emerald-500 absolute -bottom-3 -right-3 cursor-nwse-resize shadow-md"></button>
+        </div>
+      </div>
+    </div>
+
+    <div class="bg-white/10 border border-white/15 rounded-2xl p-3 space-y-2.5 text-white">
+      <div class="flex items-center justify-between gap-2 text-[11px]">
+        <span class="text-slate-200 font-semibold">Limpieza óptica:</span>
+        <div class="flex gap-1.5">
+          <button id="modeSauvolaBtn" type="button" onclick="setFilterMode('sauvola')" class="px-2.5 py-1 rounded-lg bg-emerald-500 text-slate-950 font-extrabold transition">IA Térmico</button>
+          <button id="modeSoftBtn" type="button" onclick="setFilterMode('soft')" class="px-2.5 py-1 rounded-lg bg-white/15 text-white font-bold transition">Suave</button>
+          <button id="modeOrigBtn" type="button" onclick="setFilterMode('orig')" class="px-2.5 py-1 rounded-lg bg-white/15 text-white font-bold transition">Original</button>
+        </div>
+      </div>
+      <div class="flex items-center justify-between gap-3">
+        <span class="text-[11px] text-slate-300 leading-tight"><strong>IA Térmico</strong> elimina sombras y arrugas antes de leer.</span>
+        <button type="button" onclick="scanCrop(false)" class="bg-emerald-500 hover:bg-emerald-400 active:scale-95 text-slate-950 font-extrabold text-xs px-4 py-2.5 rounded-xl shrink-0 shadow-lg">
+          Extraer líneas
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 4: Revisión y edición de líneas del ticket -->
+  <div id="entryModal" class="fixed inset-0 bg-slate-900/55 hidden items-end sm:items-center justify-center z-50 p-3 sm:p-4">
+    <div class="bg-white w-full max-w-md rounded-3xl shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
+      <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+        <div>
+          <h3 id="reviewModalTitle" class="font-extrabold text-base text-slate-800">Revisar ticket</h3>
+          <p id="reviewHintSub" class="text-[11px] text-slate-400">Verifica los importes y une líneas si es necesario</p>
+        </div>
+        <button type="button" onclick="closeReviewModal()" class="px-2.5 py-1 rounded-lg bg-slate-100 text-xs font-bold text-slate-600">Cerrar</button>
+      </div>
+
+      <div class="p-4 overflow-y-auto space-y-3 flex-1">
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="text-[10px] font-bold uppercase text-slate-400">Comercio</label>
+            <input id="reviewStoreInput" type="text" placeholder="Ej. Mercadona"
+              class="w-full mt-1 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold">
+          </div>
+          <div>
+            <label class="text-[10px] font-bold uppercase text-slate-400">Fecha</label>
+            <input id="reviewDateInput" type="date"
+              class="w-full mt-1 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold">
+          </div>
+        </div>
+
+        <div class="flex items-center justify-between pt-1">
+          <span class="text-xs font-extrabold text-slate-700">Líneas y precios</span>
+          <button type="button" onclick="addReviewRow()" class="text-xs font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 px-3 py-1.5 rounded-xl">
+            + Añadir línea
+          </button>
+        </div>
+
+        <div id="reviewItemsContainer" class="space-y-2"></div>
+      </div>
+
+      <div class="p-4 border-t border-slate-100 bg-slate-50 flex items-center justify-between gap-3">
+        <div>
+          <span id="reviewTotalLabel" class="text-[10px] font-bold uppercase text-slate-400 block">Total</span>
+          <span id="reviewCalculatedTotal" class="text-base font-extrabold text-slate-900">0,00 €</span>
+        </div>
+        <button id="saveReviewedTicketBtn" type="button" onclick="saveReviewedTicket()" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs px-5 py-3 rounded-xl shadow">
+          Guardar ticket
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 5: Confirmación antes de borrar ticket -->
+  <div id="confirmDeleteModal" class="fixed inset-0 bg-slate-900/60 hidden items-center justify-center z-[60] p-4">
+    <div class="bg-white w-full max-w-sm rounded-3xl p-5 shadow-2xl space-y-4">
+      <div class="space-y-1.5">
+        <h3 class="font-extrabold text-base text-slate-900">¿Borrar este ticket?</h3>
+        <p id="confirmDeleteMessage" class="text-xs text-slate-500 leading-relaxed">
+          Esta acción eliminará el ticket y sus líneas de productos de tu historial local.
+        </p>
+      </div>
+      <div class="flex items-center justify-end gap-2 pt-1">
+        <button type="button" onclick="closeDeleteConfirmModal()" class="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition">
+          Cancelar
+        </button>
+        <button type="button" onclick="confirmDeleteTicket()" class="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-extrabold text-xs shadow transition">
+          Sí, borrar
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const STORAGE_KEY = "micesta_browser_tickets_v1";
+    const BUDGET_KEY = "micesta_budget_amount_v1";
+    const SYNC_URL_KEY = "micesta_sync_endpoint_v1";
+
+    let imageFilterMode = "sauvola";
+    let originalImageDataUrl = null;
+    let cachedTesseractWorker = null;
+    let savedFileHandle = null;
+    let pendingDeleteTicketId = null;
+
+    let currentReviewTicket = {
+      id: null,
+      comercio: "",
+      fecha: new Date().toISOString().slice(0, 10),
+      productos: [],
+      totalTicketDetectado: null
+    };
+
+    // --- Gestión del Presupuesto ---
+    function loadBudget() {
+      const raw = localStorage.getItem(BUDGET_KEY);
+      const num = parseFloat(raw);
+      return Number.isFinite(num) && num > 0 ? Math.round(num * 100) / 100 : 0;
+    }
+
+    function openBudgetModal() {
+      const current = loadBudget();
+      document.getElementById("budgetAmountInput").value = current > 0 ? current : "";
+      toggleModal("budgetModal", true);
+    }
+
+    function closeBudgetModal() {
+      toggleModal("budgetModal", false);
+    }
+
+    async function saveBudgetAmount() {
+      const val = parseFloat(String(document.getElementById("budgetAmountInput").value || "").replace(",", "."));
+      if (!Number.isFinite(val) || val <= 0) {
+        alert("Introduce un importe válido mayor que 0 (por ejemplo, 800).");
+        return;
+      }
+      const cleanBudget = Math.round(val * 100) / 100;
+      localStorage.setItem(BUDGET_KEY, String(cleanBudget));
+      closeBudgetModal();
+      renderTicketsView();
+      showBackupMessage(`Presupuesto fijado: ${formatEuro(cleanBudget)}`);
+      await pushTicketsToRemote(loadTickets());
+    }
+
+    async function clearBudgetAmount() {
+      localStorage.removeItem(BUDGET_KEY);
+      closeBudgetModal();
+      renderTicketsView();
+      showBackupMessage("Presupuesto eliminado");
+      await pushTicketsToRemote(loadTickets());
+    }
+
+    function updateBudgetSummaryUI(spentAmount) {
+      const budget = loadBudget();
+      const budgetDisplay = document.getElementById("budgetDisplayAmount");
+      const remainingEl = document.getElementById("remainingBudgetAmount");
+      const remainingLabel = document.getElementById("remainingLabel");
+      const progressWrap = document.getElementById("budgetProgressWrapper");
+      const progressBar = document.getElementById("budgetProgressBar");
+      const percentText = document.getElementById("budgetPercentText");
+      const statusBadge = document.getElementById("budgetStatusBadge");
+
+      if (budget <= 0) {
+        budgetDisplay.textContent = "Sin definir";
+        remainingLabel.textContent = "Te queda disponible";
+        remainingEl.textContent = "—";
+        remainingEl.className = "text-xl font-extrabold mt-0.5 text-emerald-200";
+        progressWrap.classList.add("hidden");
+        return;
+      }
+
+      budgetDisplay.textContent = formatEuro(budget);
+      progressWrap.classList.remove("hidden");
+
+      const remaining = Math.round((budget - spentAmount) * 100) / 100;
+      const pct = Math.round((spentAmount / budget) * 100);
+      const clampedPct = Math.max(0, Math.min(100, pct));
+
+      progressBar.style.width = `${clampedPct}%`;
+      percentText.textContent = `${pct}% usado`;
+
+      if (remaining < 0) {
+        remainingLabel.textContent = "Excedido en";
+        remainingEl.textContent = `-${formatEuro(Math.abs(remaining))}`;
+        remainingEl.className = "text-xl font-extrabold mt-0.5 text-rose-200";
+        progressBar.className = "h-full bg-rose-400 rounded-full transition-all duration-300";
+        statusBadge.textContent = "Presupuesto superado";
+      } else if (pct >= 85) {
+        remainingLabel.textContent = "Te queda disponible";
+        remainingEl.textContent = formatEuro(remaining);
+        remainingEl.className = "text-xl font-extrabold mt-0.5 text-amber-200";
+        progressBar.className = "h-full bg-amber-300 rounded-full transition-all duration-300";
+        statusBadge.textContent = "Cerca del límite";
+      } else {
+        remainingLabel.textContent = "Te queda disponible";
+        remainingEl.textContent = formatEuro(remaining);
+        remainingEl.className = "text-xl font-extrabold mt-0.5 text-emerald-200";
+        progressBar.className = "h-full bg-emerald-300 rounded-full transition-all duration-300";
+        statusBadge.textContent = "Dentro de presupuesto";
+      }
+    }
+
+    // --- Sincronización automática entre 2 teléfonos vía Google Apps Script ---
+    function getSyncEndpoint() {
+      return (localStorage.getItem(SYNC_URL_KEY) || "").trim();
+    }
+
+    function updateSyncStatusUI(customText) {
+      const sub = document.getElementById("syncStatusSubtext");
+      if (!sub) return;
+      if (customText) {
+        sub.textContent = customText;
+        return;
+      }
+      const url = getSyncEndpoint();
+      sub.textContent = url
+        ? "Sincronización activa · 2 teléfonos conectados"
+        : "Modo local · Sincronización no configurada";
+    }
+
+    function openSyncConfigModal() {
+      document.getElementById("syncEndpointInput").value = getSyncEndpoint();
+      toggleModal("syncConfigModal", true);
+    }
+
+    function closeSyncConfigModal() {
+      toggleModal("syncConfigModal", false);
+    }
+
+    async function saveSyncEndpoint() {
+      const rawUrl = (document.getElementById("syncEndpointInput").value || "").trim();
+      if (!rawUrl) {
+        alert("Pega primero la URL de tu aplicación web de Google Apps Script.");
+        return;
+      }
+      localStorage.setItem(SYNC_URL_KEY, rawUrl);
+      closeSyncConfigModal();
+      updateSyncStatusUI();
+      await syncNow(true);
+    }
+
+    function clearSyncEndpoint() {
+      localStorage.removeItem(SYNC_URL_KEY);
+      closeSyncConfigModal();
+      updateSyncStatusUI();
+      showBackupMessage("Sincronización desactivada");
+    }
+
+    function mergeTicketLists(localList, remoteList) {
+      const map = new Map();
+      for (const t of (remoteList || [])) {
+        if (t && t.id) map.set(t.id, t);
+      }
+      for (const t of (localList || [])) {
+        if (t && t.id) {
+          const prev = map.get(t.id);
+          if (!prev) {
+            map.set(t.id, t);
+          } else {
+            const prevTime = prev.updatedAt || 0;
+            const currTime = t.updatedAt || 0;
+            map.set(t.id, currTime >= prevTime ? t : prev);
+          }
+        }
+      }
+      return [...map.values()].sort((a, b) => String(b.fecha || "").localeCompare(String(a.fecha || "")));
+    }
+
+    async function syncNow(showMessage = false) {
+      const url = getSyncEndpoint();
+      if (!url) {
+        if (showMessage) openSyncConfigModal();
+        return;
+      }
+
+      updateSyncStatusUI("Sincronizando con la nube...");
+      try {
+        const resGet = await fetch(url, { method: "GET", cache: "no-store" });
+        const dataGet = await resGet.json();
+        const remoteTickets = Array.isArray(dataGet?.tickets) ? dataGet.tickets : [];
+        const localTickets = loadTickets();
+
+        if (typeof dataGet?.budget === "number" && dataGet.budget > 0 && loadBudget() <= 0) {
+          localStorage.setItem(BUDGET_KEY, String(dataGet.budget));
+        }
+
+        const merged = mergeTicketLists(localTickets, remoteTickets);
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+
+        await pushTicketsToRemote(merged);
+
+        refreshMonthSelector();
+        renderTicketsView();
+        renderProductsView();
+        updateSyncStatusUI();
+        if (showMessage) showBackupMessage(`Sincronizado (${merged.length} tickets)`);
+      } catch (err) {
+        console.warn("Error al sincronizar:", err);
+        updateSyncStatusUI("Sin conexión o error de enlace");
+        if (showMessage) showBackupMessage("No se pudo sincronizar");
+      }
+    }
+
+    async function pushTicketsToRemote(ticketsList) {
+      const url = getSyncEndpoint();
+      if (!url) return;
+      try {
+        await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({
+            tickets: ticketsList || loadTickets(),
+            budget: loadBudget()
+          })
+        });
+        updateSyncStatusUI();
+      } catch (err) {
+        console.warn("No se pudieron subir los cambios:", err);
+        updateSyncStatusUI("Guardado local · Pendiente de red");
+      }
+    }
+
+    // --- Sincronización inicial entre datos incrustados en el HTML y localStorage ---
+    function initEmbeddedStorage() {
+      try {
+        const embeddedScript = document.getElementById("micesta-embedded-data");
+        if (!embeddedScript) return;
+        const parsed = JSON.parse(embeddedScript.textContent.trim() || "{}");
+        const embeddedTickets = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.tickets) ? parsed.tickets : []);
+        const embeddedBudget = !Array.isArray(parsed) && typeof parsed?.budget === "number" ? parsed.budget : 0;
+
+        if (embeddedBudget > 0 && loadBudget() <= 0) {
+          localStorage.setItem(BUDGET_KEY, String(embeddedBudget));
+        }
+
+        const localData = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
+        if (embeddedTickets.length > 0) {
+          const merged = mergeTicketLists(localData, embeddedTickets);
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+        }
+      } catch (e) {
+        console.warn("Error leyendo datos incrustados en HTML:", e);
+      }
+    }
+
+    async function saveSelfContainedHTML() {
+      const tickets = loadTickets();
+      const budget = loadBudget();
+      const embeddedScript = document.getElementById("micesta-embedded-data");
+      if (!embeddedScript) return;
+
+      const safeJson = JSON.stringify({ tickets, budget }).replace(/<\/script/gi, "<\\/script");
+      embeddedScript.textContent = safeJson;
+
+      const cloneDoc = document.documentElement.cloneNode(true);
+
+      const viewTickets = cloneDoc.querySelector("#view-tickets");
+      if (viewTickets) viewTickets.innerHTML = "";
+      const productsList = cloneDoc.querySelector("#productsList");
+      if (productsList) productsList.innerHTML = "";
+      const reviewItems = cloneDoc.querySelector("#reviewItemsContainer");
+      if (reviewItems) reviewItems.innerHTML = "";
+      const backupFb = cloneDoc.querySelector("#backupFeedback");
+      if (backupFb) backupFb.textContent = "";
+
+      ["actionMenuModal", "pasteReceiptModal", "cropTicketModal", "entryModal", "confirmDeleteModal", "syncConfigModal", "budgetModal", "localOcrStatusBanner"].forEach(id => {
+        const el = cloneDoc.querySelector("#" + id);
+        if (el) {
+          el.classList.add("hidden");
+          el.classList.remove("flex");
+        }
+      });
+
+      const fullHtmlContent = "<!DOCTYPE html>\n" + cloneDoc.outerHTML;
+
+      if ("showSaveFilePicker" in window) {
+        try {
+          if (!savedFileHandle) {
+            savedFileHandle = await window.showSaveFilePicker({
+              suggestedName: "micesta.html",
+              types: [{
+                description: "Aplicación HTML MiCesta",
+                accept: { "text/html": [".html"] }
+              }]
+            });
+          }
+          const writable = await savedFileHandle.createWritable();
+          await writable.write(fullHtmlContent);
+          await writable.close();
+          showBackupMessage(`¡Guardado en el HTML! (${tickets.length} tickets)`);
+          return;
+        } catch (err) {
+          if (err.name === "AbortError") return;
+          savedFileHandle = null;
+        }
+      }
+
+      downloadFile("micesta.html", fullHtmlContent, "text/html;charset=utf-8");
+      showBackupMessage(`HTML descargado con ${tickets.length} tickets`);
+    }
+
+    // --- Vista previa en tiempo real del filtro óptico ---
+    function setFilterMode(mode) {
+      imageFilterMode = mode;
+      const btns = {
+        sauvola: document.getElementById("modeSauvolaBtn"),
+        soft: document.getElementById("modeSoftBtn"),
+        orig: document.getElementById("modeOrigBtn")
+      };
+
+      for (const [k, btn] of Object.entries(btns)) {
+        if (!btn) continue;
+        btn.className = k === mode
+          ? "px-2.5 py-1 rounded-lg bg-emerald-500 text-slate-950 font-extrabold transition"
+          : "px-2.5 py-1 rounded-lg bg-white/15 text-white font-bold transition";
+      }
+
+      updateCropPreviewVisual();
+    }
+
+    function updateCropPreviewVisual() {
+      if (!originalImageDataUrl) return;
+      const img = document.getElementById("cropPreviewImg");
+      if (imageFilterMode === "orig") {
+        img.src = originalImageDataUrl;
+        return;
+      }
+
+      const tempImg = new Image();
+      tempImg.onload = () => {
+        const maxDim = 700;
+        const scale = Math.max(tempImg.width, tempImg.height) > maxDim
+          ? maxDim / Math.max(tempImg.width, tempImg.height)
+          : 1;
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.round(tempImg.width * scale);
+        canvas.height = Math.round(tempImg.height * scale);
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(tempImg, 0, 0, canvas.width, canvas.height);
+
+        applyOpticalFilterToCanvas(canvas, imageFilterMode);
+        img.src = canvas.toDataURL("image/jpeg", 0.85);
+      };
+      tempImg.src = originalImageDataUrl;
+    }
+
+    function applyOpticalFilterToCanvas(canvas, mode) {
+      if (mode === "orig") return;
+      const w = canvas.width;
+      const h = canvas.height;
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      const imgData = ctx.getImageData(0, 0, w, h);
+      const d = imgData.data;
+      const totalPixels = w * h;
+
+      const gray = new Uint8Array(totalPixels);
+      for (let i = 0, p = 0; i < d.length; i += 4, p++) {
+        gray[p] = Math.round(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]);
+      }
+
+      if (mode === "soft") {
+        let min = 255, max = 0;
+        for (let p = 0; p < totalPixels; p += 4) {
+          if (gray[p] < min) min = gray[p];
+          if (gray[p] > max) max = gray[p];
+        }
+        const range = Math.max(1, max - min);
+        for (let i = 0, p = 0; i < d.length; i += 4, p++) {
+          let norm = ((gray[p] - min) / range) * 255;
+          norm = Math.max(0, Math.min(255, (norm - 128) * 1.25 + 128));
+          d[i] = d[i + 1] = d[i + 2] = norm;
+        }
+        ctx.putImageData(imgData, 0, 0);
+        return;
+      }
+
+      const integral = new Float64Array((w + 1) * (h + 1));
+      const integralSq = new Float64Array((w + 1) * (h + 1));
+      const stride = w + 1;
+
+      for (let y = 1; y <= h; y++) {
+        let rowSum = 0;
+        let rowSumSq = 0;
+        const rowOffset = (y - 1) * w;
+        const curStride = y * stride;
+        const prevStride = (y - 1) * stride;
+
+        for (let x = 1; x <= w; x++) {
+          const val = gray[rowOffset + (x - 1)];
+          rowSum += val;
+          rowSumSq += val * val;
+          integral[curStride + x] = integral[prevStride + x] + rowSum;
+          integralSq[curStride + x] = integral[prevStride + x] + rowSumSq;
+        }
+      }
+
+      const radius = Math.max(12, Math.floor(w * 0.022));
+      const k = 0.22;
+      const R = 128;
+
+      for (let y = 0; y < h; y++) {
+        const y1 = Math.max(0, y - radius);
+        const y2 = Math.min(h - 1, y + radius);
+        const rowOffset = y * w;
+
+        for (let x = 0; x < w; x++) {
+          const x1 = Math.max(0, x - radius);
+          const x2 = Math.min(w - 1, x + radius);
+
+          const count = (x2 - x1 + 1) * (y2 - y1 + 1);
+          const sum = integral[(y2 + 1) * stride + (x2 + 1)]
+                    - integral[y1 * stride + (x2 + 1)]
+                    - integral[(y2 + 1) * stride + x1]
+                    + integral[y1 * stride + x1];
+
+          const sumSq = integralSq[(y2 + 1) * stride + (x2 + 1)]
+                      - integralSq[y1 * stride + (x2 + 1)]
+                      - integralSq[(y2 + 1) * stride + x1]
+                      + integralSq[y1 * stride + x1];
+
+          const mean = sum / count;
+          const variance = Math.max(0, (sumSq / count) - (mean * mean));
+          const stdDev = Math.sqrt(variance);
+
+          const threshold = mean * (1 + k * ((stdDev / R) - 1));
+          const pixelVal = gray[rowOffset + x];
+          const out = pixelVal < threshold ? 0 : 255;
+
+          const idx = (rowOffset + x) * 4;
+          d[idx] = d[idx + 1] = d[idx + 2] = out;
+        }
+      }
+
+      ctx.putImageData(imgData, 0, 0);
+    }
+
+    // --- Exportar e Importar JSON / CSV ---
+    function showBackupMessage(msg) {
+      const el = document.getElementById("backupFeedback");
+      if (!el) return;
+      el.textContent = msg;
+      clearTimeout(el._timer);
+      el._timer = setTimeout(() => { el.textContent = ""; }, 4000);
+    }
+
+    function downloadFile(filename, content, mimeType) {
+      const blob = new Blob([content], { type: mimeType });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    function exportTicketsJSON() {
+      const tickets = loadTickets();
+      if (!tickets.length) {
+        showBackupMessage("No hay tickets para exportar");
+        return;
+      }
+      const payload = {
+        app: "MiCesta",
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        budget: loadBudget(),
+        tickets
+      };
+      const stamp = new Date().toISOString().slice(0, 10);
+      downloadFile(`micesta-tickets-${stamp}.json`, JSON.stringify(payload, null, 2), "application/json;charset=utf-8");
+      showBackupMessage(`JSON exportado (${tickets.length})`);
+    }
+
+    function csvEscape(val) {
+      const s = String(val ?? "");
+      if (/[;"\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+      return s;
+    }
+
+    function exportTicketsCSV() {
+      const tickets = loadTickets();
+      if (!tickets.length) {
+        showBackupMessage("No hay tickets para exportar");
+        return;
+      }
+      const headers = ["ticket_id", "fecha", "comercio", "producto", "cantidad", "importe_linea", "total_ticket"];
+      const rows = [headers.join(";")];
+
+      for (const t of tickets) {
+        const lines = Array.isArray(t.productos) && t.productos.length
+          ? t.productos
+          : [{ nombre: "", cantidad: 1, importeLinea: t.total || 0 }];
+
+        for (const p of lines) {
+          rows.push([
+            csvEscape(t.id),
+            csvEscape(t.fecha),
+            csvEscape(t.comercio),
+            csvEscape(p.nombre),
+            csvEscape(p.cantidad ?? 1),
+            csvEscape(Number(p.importeLinea || 0).toFixed(2).replace(".", ",")),
+            csvEscape(Number(t.total || 0).toFixed(2).replace(".", ","))
+          ].join(";"));
+        }
+      }
+
+      const stamp = new Date().toISOString().slice(0, 10);
+      downloadFile(`micesta-tickets-${stamp}.csv`, "\uFEFF" + rows.join("\r\n"), "text/csv;charset=utf-8");
+      showBackupMessage(`CSV exportado (${tickets.length} tickets)`);
+    }
+
+    function parseDelimitedLine(line, delimiter) {
+      const out = [];
+      let cur = "";
+      let inQuotes = false;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '"') {
+          if (inQuotes && line[i + 1] === '"') {
+            cur += '"';
+            i++;
+          } else {
+            inQuotes = !inQuotes;
+          }
+        } else if (ch === delimiter && !inQuotes) {
+          out.push(cur.trim());
+          cur = "";
+        } else {
+          cur += ch;
+        }
+      }
+      out.push(cur.trim());
+      return out;
+    }
+
+    function parseImportedCSV(text) {
+      const clean = text.replace(/^\uFEFF/, "").trim();
+      if (!clean) return [];
+      const rawLines = clean.split(/\r?\n/).filter((l) => l.trim().length > 0);
+      if (rawLines.length < 2) return [];
+
+      const delimiter = rawLines[0].includes(";") ? ";" : ",";
+      const headers = parseDelimitedLine(rawLines[0], delimiter).map((h) => h.toLowerCase());
+
+      const idxId = headers.indexOf("ticket_id");
+      const idxFecha = headers.indexOf("fecha");
+      const idxComercio = headers.indexOf("comercio");
+      const idxProducto = headers.indexOf("producto");
+      const idxCantidad = headers.indexOf("cantidad");
+      const idxImporte = headers.indexOf("importe_linea");
+      const idxTotal = headers.indexOf("total_ticket");
+
+      const grouped = new Map();
+
+      for (let i = 1; i < rawLines.length; i++) {
+        const cols = parseDelimitedLine(rawLines[i], delimiter);
+        const tId = (idxId >= 0 ? cols[idxId] : "") || `imp_csv_${i}`;
+        const fecha = (idxFecha >= 0 ? cols[idxFecha] : "") || new Date().toISOString().slice(0, 10);
+        const comercio = (idxComercio >= 0 ? cols[idxComercio] : "") || "Sin comercio";
+        const producto = idxProducto >= 0 ? cols[idxProducto] : "";
+        const cantidad = Math.max(1, parseInt(idxCantidad >= 0 ? cols[idxCantidad] : "1", 10) || 1);
+        const importe = parsePrice(idxImporte >= 0 ? cols[idxImporte] : "0") ?? 0;
+        const totalCsv = parsePrice(idxTotal >= 0 ? cols[idxTotal] : "");
+
+        if (!grouped.has(tId)) {
+          grouped.set(tId, {
+            id: `${tId}_${Date.now()}_${i}`,
+            fecha,
+            comercio,
+            productos: [],
+            total: totalCsv ?? 0,
+            updatedAt: Date.now()
+          });
+        }
+        const entry = grouped.get(tId);
+        if (producto || importe > 0) {
+          entry.productos.push({ nombre: producto, cantidad, importeLinea: importe });
+        }
+      }
+
+      return [...grouped.values()].map((t) => {
+        const sum = Math.round(t.productos.reduce((acc, p) => acc + (Number(p.importeLinea) || 0), 0) * 100) / 100;
+        return { ...t, total: sum > 0 ? sum : (t.total || 0) };
+      });
+    }
+
+    function normalizeImportedJSON(data) {
+      if (data && typeof data === "object" && !Array.isArray(data) && typeof data.budget === "number" && data.budget > 0) {
+        localStorage.setItem(BUDGET_KEY, String(data.budget));
+      }
+      const rawList = Array.isArray(data) ? data : (Array.isArray(data?.tickets) ? data.tickets : []);
+      return rawList
+        .filter((t) => t && typeof t === "object")
+        .map((t, idx) => {
+          const productos = Array.isArray(t.productos)
+            ? t.productos.map((p) => ({
+                nombre: String(p.nombre || "").trim(),
+                cantidad: Math.max(1, Number(p.cantidad) || 1),
+                importeLinea: Number(p.importeLinea) || 0
+              }))
+            : [];
+          const sum = Math.round(productos.reduce((acc, p) => acc + p.importeLinea, 0) * 100) / 100;
+          return {
+            id: String(t.id || `imp_json_${Date.now()}_${idx}`),
+            comercio: String(t.comercio || "Sin comercio").trim() || "Sin comercio",
+            fecha: String(t.fecha || new Date().toISOString().slice(0, 10)).slice(0, 10),
+            productos,
+            total: sum > 0 ? sum : (Number(t.total) || 0),
+            updatedAt: Number(t.updatedAt) || Date.now()
+          };
+        });
+    }
+
+    async function handleImportFile(event) {
+      const file = event.target.files?.[0];
+      event.target.value = "";
+      if (!file) return;
+
+      const reader = new FileReader();
+      reader.onload = async () => {
+        const text = String(reader.result || "");
+        let imported = [];
+
+        try {
+          if (file.name.toLowerCase().endsWith(".csv") || (!file.name.toLowerCase().endsWith(".json") && !text.trim().startsWith("{") && !text.trim().startsWith("["))) {
+            imported = parseImportedCSV(text);
+          } else {
+            const parsed = JSON.parse(text);
+            imported = normalizeImportedJSON(parsed);
+          }
+        } catch (err) {
+          alert("El archivo no tiene un formato JSON o CSV válido.");
+          return;
+        }
+
+        if (!imported.length) {
+          alert("No se encontraron tickets válidos en el archivo.");
+          return;
+        }
+
+        const current = loadTickets();
+        const existingIds = new Set(current.map((t) => t.id));
+        const merged = [
+          ...imported.map((t) => (existingIds.has(t.id) ? { ...t, id: `${t.id}_${Math.random().toString(36).slice(2, 6)}` } : t)),
+          ...current
+        ];
+
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+        refreshMonthSelector();
+        renderTicketsView();
+        renderProductsView();
+        showBackupMessage(`Importados ${imported.length} tickets`);
+        await pushTicketsToRemote(merged);
+      };
+      reader.readAsText(file, "UTF-8");
+    }
+
+    // --- Navegación y modales ---
+    function openActionMenu() { toggleModal("actionMenuModal", true); }
+    function closeActionMenu() { toggleModal("actionMenuModal", false); }
+    function openPasteModal() { closeActionMenu(); toggleModal("pasteReceiptModal", true); }
+    function closePasteModal() { toggleModal("pasteReceiptModal", false); }
+
+    function openBlankReviewModal() {
+      closeActionMenu();
+      openReviewModal({
+        comercio: "",
+        fecha: new Date().toISOString().slice(0, 10),
+        productos: [{ nombre: "", cantidad: 1, importeLinea: 0 }]
+      });
+    }
+
+    function editExistingTicket(id) {
+      const ticket = loadTickets().find((t) => t.id === id);
+      if (!ticket) return;
+      openReviewModal({
+        id: ticket.id,
+        comercio: ticket.comercio || "",
+        fecha: ticket.fecha || new Date().toISOString().slice(0, 10),
+        productos: Array.isArray(ticket.productos) && ticket.productos.length
+          ? ticket.productos
+          : [{ nombre: "", cantidad: 1, importeLinea: Number(ticket.total) || 0 }],
+        totalTicketDetectado: null
+      });
+    }
+
+    function openReviewModal(data) {
+      const isEditing = Boolean(data.id);
+      currentReviewTicket = {
+        id: data.id || null,
+        comercio: data.comercio || "",
+        fecha: data.fecha || new Date().toISOString().slice(0, 10),
+        productos: (data.productos || []).map((p) => ({
+          nombre: p.nombre || "",
+          cantidad: Number(p.cantidad) || 1,
+          importeLinea: Number(p.importeLinea) || 0
+        })),
+        totalTicketDetectado: typeof data.totalTicketDetectado === "number" ? data.totalTicketDetectado : null
+      };
+
+      document.getElementById("reviewModalTitle").textContent = isEditing ? "Modificar ticket" : "Revisar ticket";
+      document.getElementById("reviewHintSub").textContent = isEditing
+        ? "Cambia comercio, fecha, productos o importes y guarda los cambios"
+        : "Verifica los importes y une líneas si es necesario";
+      document.getElementById("saveReviewedTicketBtn").textContent = isEditing ? "Guardar cambios" : "Guardar ticket";
+
+      document.getElementById("reviewStoreInput").value = currentReviewTicket.comercio;
+      document.getElementById("reviewDateInput").value = currentReviewTicket.fecha;
+      renderReviewRows();
+      toggleModal("entryModal", true);
+    }
+
+    function closeReviewModal() { toggleModal("entryModal", false); }
+
+    function toggleModal(id, show) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      if (show) {
+        el.classList.remove("hidden");
+        el.classList.add("flex");
+      } else {
+        el.classList.add("hidden");
+        el.classList.remove("flex");
+      }
+    }
+
+    function switchTab(tab) {
+      const isTickets = tab === "tickets";
+      document.getElementById("view-tickets").classList.toggle("hidden", !isTickets);
+      document.getElementById("view-products").classList.toggle("hidden", isTickets);
+
+      const tabTickets = document.getElementById("tab-tickets");
+      const tabProducts = document.getElementById("tab-products");
+      tabTickets.className = isTickets
+        ? "flex-1 py-2.5 px-3 rounded-xl font-bold text-xs bg-emerald-600 text-white shadow-sm"
+        : "flex-1 py-2.5 px-3 rounded-xl font-bold text-xs bg-white text-slate-600 border border-slate-200";
+      tabProducts.className = !isTickets
+        ? "flex-1 py-2.5 px-3 rounded-xl font-bold text-xs bg-emerald-600 text-white shadow-sm"
+        : "flex-1 py-2.5 px-3 rounded-xl font-bold text-xs bg-white text-slate-600 border border-slate-200";
+
+      if (!isTickets) renderProductsView();
+    }
+
+    // --- Texto pegado o escrito ---
+    function fillSampleText() {
+      document.getElementById("rawReceiptTextInput").value =
+        "MERCADONA\nPLATANO CANARIAS\n0,620 kg x 2,10 €/kg\n1,30\n2 LECHE ENTERA 1,84\nPAN INTEGRAL 1,55\nDTO FIDELIDAD -0,25\nTOTAL 4,44";
+    }
+
+    function convertTextToReview() {
+      const raw = document.getElementById("rawReceiptTextInput").value || "";
+      const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      const analysis = analyzeReceiptLinesLocally(lines);
+      closePasteModal();
+      openReviewModal({
+        comercio: analysis.comercio,
+        fecha: analysis.fecha || new Date().toISOString().slice(0, 10),
+        productos: analysis.productos.length ? analysis.productos : [{ nombre: "", cantidad: 1, importeLinea: 0 }],
+        totalTicketDetectado: analysis.totalDetectado
+      });
+    }
+
+    // --- Selección y recorte de imagen ---
+    function onImageSelected(event) {
+      const file = event.target.files?.[0];
+      event.target.value = "";
+      if (!file) return;
+      closeActionMenu();
+
+      const reader = new FileReader();
+      reader.onload = () => {
+        originalImageDataUrl = reader.result;
+        const box = document.getElementById("cropSelectionBox");
+        box.style.left = "6%";
+        box.style.top = "8%";
+        box.style.width = "88%";
+        box.style.height = "84%";
+        setFilterMode("sauvola");
+        toggleModal("cropTicketModal", true);
+      };
+      reader.readAsDataURL(file);
+    }
+
+    function closeCropModal() { toggleModal("cropTicketModal", false); }
+
+    (function setupCropInteractions() {
+      const box = document.getElementById("cropSelectionBox");
+      const stage = document.getElementById("cropStage");
+      let mode = null;
+      let startX = 0, startY = 0, startLeft = 0, startTop = 0, startW = 0, startH = 0;
+
+      box.addEventListener("pointerdown", (e) => {
+        e.stopPropagation();
+        startX = e.clientX;
+        startY = e.clientY;
+        startLeft = box.offsetLeft;
+        startTop = box.offsetTop;
+        startW = box.offsetWidth;
+        startH = box.offsetHeight;
+        mode = e.target.dataset.handle === "se" ? "resize-se" : "move";
+        box.setPointerCapture(e.pointerId);
+      });
+
+      box.addEventListener("pointermove", (e) => {
+        if (!mode) return;
+        const rect = stage.getBoundingClientRect();
+        const dx = e.clientX - startX;
+        const dy = e.clientY - startY;
+
+        if (mode === "move") {
+          const nextLeft = Math.max(0, Math.min(rect.width - startW, startLeft + dx));
+          const nextTop = Math.max(0, Math.min(rect.height - startH, startTop + dy));
+          box.style.left = `${(nextLeft / rect.width) * 100}%`;
+          box.style.top = `${(nextTop / rect.height) * 100}%`;
+        } else if (mode === "resize-se") {
+          const nextW = Math.max(60, Math.min(rect.width - startLeft, startW + dx));
+          const nextH = Math.max(60, Math.min(rect.height - startTop, startH + dy));
+          box.style.width = `${(nextW / rect.width) * 100}%`;
+          box.style.height = `${(nextH / rect.height) * 100}%`;
+        }
+      });
+
+      const stopDrag = () => { mode = null; };
+      box.addEventListener("pointerup", stopDrag);
+      box.addEventListener("pointercancel", stopDrag);
+    })();
+
+    function buildHighResProcessedCanvas(fullImage) {
+      return new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+          const stage = document.getElementById("cropStage");
+          const box = document.getElementById("cropSelectionBox");
+          const natW = img.naturalWidth || 1;
+          const natH = img.naturalHeight || 1;
+
+          let sx = 0, sy = 0, sw = natW, sh = natH;
+          if (!fullImage && stage && box) {
+            const sRect = stage.getBoundingClientRect();
+            const bRect = box.getBoundingClientRect();
+            const nx = Math.max(0, (bRect.left - sRect.left) / (sRect.width || 1));
+            const ny = Math.max(0, (bRect.top - sRect.top) / (sRect.height || 1));
+            const nw = Math.max(0.05, Math.min(1 - nx, bRect.width / (sRect.width || 1)));
+            const nh = Math.max(0.05, Math.min(1 - ny, bRect.height / (sRect.height || 1)));
+            sx = Math.floor(nx * natW);
+            sy = Math.floor(ny * natH);
+            sw = Math.max(1, Math.floor(nw * natW));
+            sh = Math.max(1, Math.floor(nh * natH));
+          }
+
+          const targetWidth = 1600;
+          const scale = sw < targetWidth ? targetWidth / sw : (sw > 2400 ? 2400 / sw : 1);
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.round(sw * scale);
+          canvas.height = Math.round(sh * scale);
+
+          const ctx = canvas.getContext("2d");
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = "high";
+          ctx.drawImage(img, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+
+          applyOpticalFilterToCanvas(canvas, imageFilterMode);
+          resolve(canvas);
+        };
+        img.src = originalImageDataUrl;
+      });
+    }
+
+    async function getOptimizedTesseractWorker(statusTextEl) {
+      if (cachedTesseractWorker) return cachedTesseractWorker;
+      statusTextEl.textContent = "Iniciando motor OCR español...";
+      const worker = await Tesseract.createWorker("spa", 1, {
+        logger: (m) => {
+          if (m.status === "recognizing text" && typeof m.progress === "number") {
+            statusTextEl.textContent = `Analizando caracteres... ${Math.round(m.progress * 100)}%`;
+          }
+        }
+      });
+      await worker.setParameters({
+        tessedit_pageseg_mode: "6",
+        preserve_interword_spaces: "1"
+      });
+      cachedTesseractWorker = worker;
+      return worker;
+    }
+
+    async function scanCrop(fullImage) {
+      if (!originalImageDataUrl) return;
+      const banner = document.getElementById("localOcrStatusBanner");
+      const statusText = document.getElementById("localOcrStatusText");
+      banner.classList.remove("hidden");
+      statusText.textContent = "Limpiando imagen térmica...";
+
+      await new Promise((r) => setTimeout(r, 40));
+
+      const canvas = await buildHighResProcessedCanvas(fullImage);
+      closeCropModal();
+
+      try {
+        if (typeof Tesseract === "undefined") {
+          throw new Error("Tesseract no disponible");
+        }
+        const worker = await getOptimizedTesseractWorker(statusText);
+        const { data } = await worker.recognize(canvas);
+
+        const spatialLines = reconstructSpatialRows(data);
+        const fallbackLines = (data.text || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+        const bestLines = spatialLines.length >= 2 ? spatialLines : fallbackLines;
+
+        const analysis = analyzeReceiptLinesLocally(bestLines);
+        openReviewModal({
+          comercio: analysis.comercio,
+          fecha: analysis.fecha || new Date().toISOString().slice(0, 10),
+          productos: analysis.productos.length
+            ? analysis.productos
+            : [{ nombre: bestLines[0] || "", cantidad: 1, importeLinea: 0 }],
+          totalTicketDetectado: analysis.totalDetectado
+        });
+      } catch (err) {
+        console.error(err);
+        alert("No se pudo ejecutar el OCR óptico en este entorno. Usa 'Texto' o 'Manual'.");
+        openReviewModal({
+          comercio: "",
+          fecha: new Date().toISOString().slice(0, 10),
+          productos: [{ nombre: "", cantidad: 1, importeLinea: 0 }]
+        });
+      } finally {
+        banner.classList.add("hidden");
+      }
+    }
+
+    function reconstructSpatialRows(ocrData) {
+      const words = Array.isArray(ocrData?.words) ? ocrData.words : [];
+      if (!words.length) return [];
+
+      const tokens = words
+        .map((w) => {
+          const text = (w.text || "").trim();
+          const b = w.bbox || {};
+          const x0 = b.x0 ?? 0;
+          const x1 = b.x1 ?? x0;
+          const y0 = b.y0 ?? 0;
+          const y1 = b.y1 ?? y0;
+          return {
+            text,
+            x0,
+            x1,
+            cy: (y0 + y1) / 2,
+            h: Math.max(10, y1 - y0)
+          };
+        })
+        .filter((t) => t.text.length > 0 && t.text !== "|");
+
+      tokens.sort((a, b) => a.cy - b.cy);
+      const rows = [];
+
+      for (const tok of tokens) {
+        const tol = tok.h * 0.55;
+        let row = rows.find((r) => Math.abs(r.cy - tok.cy) <= tol);
+        if (!row) {
+          row = { cy: tok.cy, tokens: [] };
+          rows.push(row);
+        }
+        row.tokens.push(tok);
+        row.cy = row.tokens.reduce((s, item) => s + item.cy, 0) / row.tokens.length;
+      }
+
+      return rows
+        .sort((a, b) => a.cy - b.cy)
+        .map((r) => {
+          r.tokens.sort((a, b) => a.x0 - b.x0);
+          return r.tokens.map((t) => t.text).join(" ").replace(/\s+/g, " ").trim();
+        })
+        .filter(Boolean);
+    }
+
+    // --- Motor Heurístico de Análisis de Tickets ---
+    const IGNORE_LINE_REGEX = /\b(subtotal|sub-total|iva|base\s*imp|cuota|tarjeta|visa|mastercard|maestro|contactless|efectivo|metalico|metálico|cambio|devolucion|devolución|nif|cif|factura|simplificada|ticket|gracias|suma|importe\s*pagado|tel|tlf|c\/|avda|plaza|operacion|autorizacion|arc|aid)\b/i;
+    const WEIGHT_SUBLINE_REGEX = /(\d+[.,]\d{2,3})\s*(kg|g|gr|l|lt|ml)\s*[x×*]\s*(\d+[.,]\d{2})/i;
+    const MULTIPLIER_SUBLINE_REGEX = /^(\d{1,2})\s*[x×*]\s*(\d+[.,]\d{2})\s*€?$/i;
+    const DISCOUNT_LINE_REGEX = /\b(dto|descuento|ahorro|oferta|promocion|promoción)\b/i;
+
+    function parsePrice(str) {
+      if (!str) return null;
+      let fixed = String(str)
+        .replace(/[€$\s]/g, "")
+        .replace(/(\d)[oO](\d)/g, "$10$2")
+        .replace(/[oO](?=[.,]\d)/g, "0")
+        .replace(/(?<=[.,]\d)[oO]/g, "0")
+        .replace(/[^\d.,-]/g, "");
+
+      if (!fixed) return null;
+      if (fixed.includes(",") && fixed.includes(".")) {
+        fixed = fixed.lastIndexOf(",") > fixed.lastIndexOf(".")
+          ? fixed.replace(/\./g, "").replace(",", ".")
+          : fixed.replace(/,/g, "");
+      } else if (fixed.includes(",")) {
+        fixed = fixed.replace(",", ".");
+      }
+      const n = Number(fixed);
+      return Number.isFinite(n) ? Math.round(n * 100) / 100 : null;
+    }
+
+    function detectStoreCandidate(lines) {
+      const knownStores = [
+        "MERCADONA", "CARREFOUR", "LIDL", "ALDI", "CONSUM", "DIA",
+        "EROSKI", "ALCAMPO", "SUPERCOR", "HIPERCOR", "BM", "GADIS", "FROIZ", "AHORRAMAS", "BONPREU"
+      ];
+      for (const l of lines.slice(0, 6)) {
+        const upper = l.toUpperCase();
+        const found = knownStores.find((s) => upper.includes(s));
+        if (found) return found.charAt(0) + found.slice(1).toLowerCase();
+      }
+      const first = lines[0] || "";
+      if (first && !/\d+[.,]\d{2}/.test(first) && !IGNORE_LINE_REGEX.test(first) && first.length >= 3 && first.length <= 32) {
+        return first.trim();
+      }
+      return "";
+    }
+
+    function detectDateCandidate(lines) {
+      for (const l of lines.slice(0, 12)) {
+        const m1 = l.match(/\b(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{2,4})\b/);
+        if (m1) {
+          const dd = m1[1].padStart(2, "0");
+          const mm = m1[2].padStart(2, "0");
+          const yyyy = m1[3].length === 2 ? `20${m1[3]}` : m1[3];
+          if (Number(mm) >= 1 && Number(mm) <= 12 && Number(dd) >= 1 && Number(dd) <= 31) {
+            return `${yyyy}-${mm}-${dd}`;
+          }
+        }
+      }
+      return new Date().toISOString().slice(0, 10);
+    }
+
+    function analyzeReceiptLinesLocally(lines) {
+      const comercio = detectStoreCandidate(lines);
+      const fecha = detectDateCandidate(lines);
+      const productos = [];
+      let totalDetectado = null;
+      let pendingDescription = "";
+      let pendingQuantity = 1;
+
+      for (let i = 0; i < lines.length; i++) {
+        let line = lines[i].replace(/\s+[ABCDE]\s*$/i, "").replace(/\s+/g, " ").trim();
+        if (!line) continue;
+
+        if (/\btotal\b/i.test(line) && !/subtotal/i.test(line)) {
+          const totMatch = line.match(/(-?\d{1,4}[.,]\d{2})\s*€?$/);
+          if (totMatch) {
+            const p = parsePrice(totMatch[1]);
+            if (p !== null && p > 0) totalDetectado = p;
+          }
+          continue;
+        }
+
+        if (WEIGHT_SUBLINE_REGEX.test(line)) {
+          const wMatch = line.match(WEIGHT_SUBLINE_REGEX);
+          if (wMatch && pendingDescription) {
+            pendingDescription = `${pendingDescription} (${wMatch[1]} ${wMatch[2]})`;
+          }
+          continue;
+        }
+
+        const multMatch = line.match(MULTIPLIER_SUBLINE_REGEX);
+        if (multMatch) {
+          pendingQuantity = Math.max(1, parseInt(multMatch[1], 10) || 1);
+          continue;
+        }
+
+        if (DISCOUNT_LINE_REGEX.test(line)) {
+          const dMatch = line.match(/(-?\d{1,4}[.,]\d{2})\s*€?$/);
+          if (dMatch && productos.length > 0) {
+            const rawNum = parsePrice(dMatch[1]);
+            if (rawNum !== null) {
+              const disc = rawNum < 0 ? rawNum : -Math.abs(rawNum);
+              const last = productos[productos.length - 1];
+              last.importeLinea = Math.max(0, Math.round((last.importeLinea + disc) * 100) / 100);
+            }
+          }
+          continue;
+        }
+
+        if (IGNORE_LINE_REGEX.test(line)) {
+          continue;
+        }
+
+        const mPriceEnd = line.match(/(.+?)\s+(-?\d{1,4}[.,]\d{2})\s*€?$/);
+        if (mPriceEnd) {
+          const price = parsePrice(mPriceEnd[2]);
+          if (price !== null && price > 0 && price < 5000) {
+            let name = mPriceEnd[1].trim();
+            if (!name && pendingDescription) {
+              name = pendingDescription;
+            } else if (pendingDescription) {
+              name = `${pendingDescription} ${name}`.trim();
+            }
+
+            let cantidad = pendingQuantity;
+            const qMatch = name.match(/^(\d{1,2})\s*(?:x|×|ud|uds)?\s+(.+)$/i);
+            if (qMatch && parseInt(qMatch[1], 10) > 0 && parseInt(qMatch[1], 10) <= 50) {
+              cantidad = parseInt(qMatch[1], 10);
+              name = qMatch[2].trim();
+            }
+
+            name = name.replace(/^\d{6,14}\s+/, "").replace(/[-–—:;,.]+$/g, "").trim();
+
+            if (name.length >= 2) {
+              productos.push({ nombre: name, cantidad, importeLinea: price });
+            }
+            pendingDescription = "";
+            pendingQuantity = 1;
+            continue;
+          }
+        }
+
+        const soloPrecio = line.match(/^(-?\d{1,4}[.,]\d{2})\s*€?$/);
+        if (soloPrecio && pendingDescription) {
+          const price = parsePrice(soloPrecio[1]);
+          if (price !== null && price > 0 && price < 5000) {
+            productos.push({
+              nombre: pendingDescription.replace(/^\d{6,14}\s+/, "").replace(/[-–—:;,.]+$/g, "").trim(),
+              cantidad: pendingQuantity,
+              importeLinea: price
+            });
+            pendingDescription = "";
+            pendingQuantity = 1;
+            continue;
+          }
+        }
+
+        if (!/^\d+$/.test(line) && line.length >= 2 && line.length <= 50) {
+          if (!(i === 0 && comercio && line.toUpperCase().includes(comercio.toUpperCase()))) {
+            pendingDescription = line;
+            pendingQuantity = 1;
+          }
+        }
+      }
+
+      return { comercio, fecha, productos, totalDetectado };
+    }
+
+    // --- Filas editables en revisión ---
+    function renderReviewRows() {
+      const container = document.getElementById("reviewItemsContainer");
+      container.innerHTML = "";
+      currentReviewTicket.productos.forEach((item, idx) => {
+        const div = document.createElement("div");
+        div.className = "bg-slate-50 border border-slate-200 rounded-2xl p-2.5 space-y-2";
+        div.innerHTML = `
+          <div class="flex items-center gap-2">
+            <input type="text" value="${escapeHtml(item.nombre)}" onchange="editRow(${idx}, 'nombre', this.value)"
+              placeholder="Producto" class="flex-1 bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs font-semibold">
+            <input type="number" step="0.01" value="${item.importeLinea}" onchange="editRow(${idx}, 'importeLinea', this.value)"
+              class="w-20 bg-white border border-slate-200 rounded-xl px-2 py-1.5 text-xs font-bold text-right">
+          </div>
+          <div class="flex items-center justify-between text-[11px] text-slate-500">
+            <label class="inline-flex items-center gap-1">
+              <span>Ud:</span>
+              <input type="number" min="1" value="${item.cantidad || 1}" onchange="editRow(${idx}, 'cantidad', this.value)"
+                class="w-12 bg-white border border-slate-200 rounded-lg px-1.5 py-0.5 text-center font-semibold">
+            </label>
+            <div class="flex items-center gap-2">
+              ${idx > 0 ? `<button type="button" onclick="mergePrev(${idx})" class="text-teal-700 font-bold hover:underline">Unir arriba</button>` : ""}
+              <button type="button" onclick="removeRow(${idx})" class="text-rose-600 font-bold hover:underline">Quitar</button>
+            </div>
+          </div>
+        `;
+        container.appendChild(div);
+      });
+      updateReviewTotal();
+    }
+
+    function editRow(idx, field, val) {
+      const row = currentReviewTicket.productos[idx];
+      if (!row) return;
+      if (field === "nombre") row.nombre = val.trim();
+      if (field === "importeLinea") {
+        const num = parseFloat(String(val).replace(",", "."));
+        row.importeLinea = Number.isFinite(num) ? Math.round(num * 100) / 100 : 0;
+      }
+      if (field === "cantidad") {
+        row.cantidad = Math.max(1, parseInt(val, 10) || 1);
+      }
+      updateReviewTotal();
+    }
+
+    function mergePrev(idx) {
+      if (idx <= 0) return;
+      const prev = currentReviewTicket.productos[idx - 1];
+      const curr = currentReviewTicket.productos[idx];
+      prev.nombre = `${prev.nombre} ${curr.nombre}`.replace(/\s+/g, " ").trim();
+      prev.importeLinea = Math.round(((prev.importeLinea || 0) + (curr.importeLinea || 0)) * 100) / 100;
+      currentReviewTicket.productos.splice(idx, 1);
+      renderReviewRows();
+    }
+
+    function removeRow(idx) {
+      currentReviewTicket.productos.splice(idx, 1);
+      renderReviewRows();
+    }
+
+    function addReviewRow() {
+      currentReviewTicket.productos.push({ nombre: "", cantidad: 1, importeLinea: 0 });
+      renderReviewRows();
+    }
+
+    function updateReviewTotal() {
+      const sum = Math.round(
+        currentReviewTicket.productos.reduce((acc, p) => acc + (Number(p.importeLinea) || 0), 0) * 100
+      ) / 100;
+      document.getElementById("reviewCalculatedTotal").textContent = formatEuro(sum);
+      const labelEl = document.getElementById("reviewTotalLabel");
+      if (typeof currentReviewTicket.totalTicketDetectado === "number" && currentReviewTicket.totalTicketDetectado > 0) {
+        const diff = Math.abs(sum - currentReviewTicket.totalTicketDetectado);
+        labelEl.textContent = diff > 0.02
+          ? `Suma líneas (Ticket: ${formatEuro(currentReviewTicket.totalTicketDetectado)})`
+          : "Total (coincide con ticket)";
+      } else {
+        labelEl.textContent = "Total";
+      }
+      return sum;
+    }
+
+    async function saveReviewedTicket() {
+      const comercio = document.getElementById("reviewStoreInput").value.trim() || "Sin comercio";
+      const fecha = document.getElementById("reviewDateInput").value || new Date().toISOString().slice(0, 10);
+      const productos = currentReviewTicket.productos.filter(
+        (p) => p.nombre || (Number(p.importeLinea) || 0) > 0
+      );
+      const total = Math.round(productos.reduce((acc, p) => acc + (Number(p.importeLinea) || 0), 0) * 100) / 100;
+
+      const list = loadTickets();
+      const nowTs = Date.now();
+
+      if (currentReviewTicket.id) {
+        const idx = list.findIndex((t) => t.id === currentReviewTicket.id);
+        if (idx >= 0) {
+          list[idx] = {
+            ...list[idx],
+            comercio,
+            fecha,
+            productos,
+            total,
+            updatedAt: nowTs
+          };
+        } else {
+          list.unshift({
+            id: currentReviewTicket.id,
+            comercio,
+            fecha,
+            productos,
+            total,
+            updatedAt: nowTs
+          });
+        }
+      } else {
+        list.unshift({
+          id: "tkt_" + nowTs,
+          comercio,
+          fecha,
+          productos,
+          total,
+          updatedAt: nowTs
+        });
+      }
+
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
+
+      closeReviewModal();
+      refreshMonthSelector();
+      renderTicketsView();
+      renderProductsView();
+      await pushTicketsToRemote(list);
+    }
+
+    // --- Almacenamiento local, edición y borrado con confirmación ---
+    function loadTickets() {
+      try {
+        return JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
+      } catch {
+        return [];
+      }
+    }
+
+    function formatEuro(num) {
+      return `${(Number(num) || 0).toFixed(2).replace(".", ",")} €`;
+    }
+
+    function escapeHtml(s) {
+      return String(s || "")
+        .replace(/&/g, "&amp;")
+        .replace(/"/g, "&quot;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;");
+    }
+
+    function refreshMonthSelector() {
+      const select = document.getElementById("monthSelector");
+      const current = select.value || "ALL";
+      const tickets = loadTickets();
+      const months = [...new Set(tickets.map((t) => (t.fecha || "").slice(0, 7)).filter(Boolean))].sort().reverse();
+      select.innerHTML = `<option value="ALL" class="text-slate-800">Todos los meses</option>` +
+        months.map((m) => `<option value="${m}" class="text-slate-800">${m}</option>`).join("");
+      select.value = months.includes(current) ? current : "ALL";
+    }
+
+    function getFilteredTickets() {
+      const sel = document.getElementById("monthSelector").value;
+      const all = loadTickets();
+      if (!sel || sel === "ALL") return all;
+      return all.filter((t) => (t.fecha || "").startsWith(sel));
+    }
+
+    function renderTicketsView() {
+      const tickets = getFilteredTickets();
+      const totalSum = Math.round(tickets.reduce((acc, t) => acc + (Number(t.total) || 0), 0) * 100) / 100;
+      document.getElementById("totalMonthAmount").textContent = formatEuro(totalSum);
+      document.getElementById("totalReceiptsCount").textContent = String(tickets.length);
+      updateBudgetSummaryUI(totalSum);
+
+      const container = document.getElementById("view-tickets");
+      if (!tickets.length) {
+        container.innerHTML = `<div class="bg-white border border-slate-200 rounded-2xl p-6 text-center text-xs text-slate-500">Aún no hay tickets guardados. Pulsa <strong>+</strong> para añadir uno o <strong>Sincronizar ahora</strong>.</div>`;
+        return;
+      }
+
+      container.innerHTML = tickets.map((t) => `
+        <article class="bg-white border border-slate-200 rounded-2xl p-4 space-y-2.5 shadow-xs">
+          <div class="flex items-start justify-between gap-2">
+            <div>
+              <div class="font-extrabold text-sm text-slate-900">${escapeHtml(t.comercio)}</div>
+              <div class="text-[11px] text-slate-400">${escapeHtml(t.fecha)} · ${(t.productos || []).length} líneas</div>
+            </div>
+            <div class="text-right space-y-1">
+              <div class="font-extrabold text-base text-emerald-700">${formatEuro(t.total)}</div>
+              <div class="flex items-center justify-end gap-2">
+                <button type="button" onclick="editExistingTicket('${t.id}')" class="text-[11px] bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold px-2 py-0.5 rounded-lg transition">Modificar</button>
+                <button type="button" onclick="requestDeleteTicket('${t.id}')" class="text-[11px] bg-rose-50 hover:bg-rose-100 text-rose-600 font-bold px-2 py-0.5 rounded-lg transition">Borrar</button>
+              </div>
+            </div>
+          </div>
+          <ul class="border-t border-slate-100 pt-2 space-y-1 text-xs text-slate-700">
+            ${(t.productos || []).map((p) => `
+              <li class="flex items-center justify-between gap-2">
+                <span class="truncate">${p.cantidad > 1 ? `<strong>${p.cantidad}x</strong> ` : ""}${escapeHtml(p.nombre || "Sin nombre")}</span>
+                <span class="font-semibold shrink-0">${formatEuro(p.importeLinea)}</span>
+              </li>
+            `).join("")}
+          </ul>
+        </article>
+      `).join("");
+    }
+
+    function requestDeleteTicket(id) {
+      const ticket = loadTickets().find((t) => t.id === id);
+      if (!ticket) return;
+      pendingDeleteTicketId = id;
+      const msgEl = document.getElementById("confirmDeleteMessage");
+      if (msgEl) {
+        msgEl.textContent = `¿Seguro que quieres borrar el ticket de "${ticket.comercio || "Sin comercio"}" (${ticket.fecha || ""}) por ${formatEuro(ticket.total)}?`;
+      }
+      toggleModal("confirmDeleteModal", true);
+    }
+
+    function closeDeleteConfirmModal() {
+      pendingDeleteTicketId = null;
+      toggleModal("confirmDeleteModal", false);
+    }
+
+    async function confirmDeleteTicket() {
+      if (!pendingDeleteTicketId) return;
+      const next = loadTickets().filter((t) => t.id !== pendingDeleteTicketId);
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      closeDeleteConfirmModal();
+      refreshMonthSelector();
+      renderTicketsView();
+      renderProductsView();
+      await pushTicketsToRemote(next);
+    }
+
+    function renderProductsView() {
+      const q = (document.getElementById("productSearchInput").value || "").trim().toLowerCase();
+      const tickets = getFilteredTickets();
+      const map = new Map();
+
+      for (const t of tickets) {
+        for (const p of (t.productos || [])) {
+          const name = (p.nombre || "Sin nombre").trim();
+          const key = name.toLowerCase();
+          if (q && !key.includes(q)) continue;
+          const prev = map.get(key) || { nombre: name, veces: 0, totalGastado: 0 };
+          prev.veces += Number(p.cantidad) || 1;
+          prev.totalGastado = Math.round((prev.totalGastado + (Number(p.importeLinea) || 0)) * 100) / 100;
+          map.set(key, prev);
+        }
+      }
+
+      const items = [...map.values()].sort((a, b) => b.totalGastado - a.totalGastado);
+      const listEl = document.getElementById("productsList");
+      if (!items.length) {
+        listEl.innerHTML = `<div class="bg-white border border-slate-200 rounded-2xl p-5 text-center text-xs text-slate-500">No hay productos que coincidan.</div>`;
+        return;
+      }
+
+      listEl.innerHTML = items.map((item) => `
+        <div class="bg-white border border-slate-200 rounded-2xl px-4 py-3 flex items-center justify-between">
+          <div>
+            <div class="font-bold text-xs text-slate-900">${escapeHtml(item.nombre)}</div>
+            <div class="text-[11px] text-slate-400">Cantidad acumulada: ${item.veces}</div>
+          </div>
+          <div class="font-extrabold text-xs text-emerald-700">${formatEuro(item.totalGastado)}</div>
+        </div>
+      `).join("");
+    }
+
+    // Inicio
+    initEmbeddedStorage();
+    updateSyncStatusUI();
+    refreshMonthSelector();
+    renderTicketsView();
+    if (getSyncEndpoint()) {
+      syncNow(false);
+    }
+  </script>
+</body>
+</html>
